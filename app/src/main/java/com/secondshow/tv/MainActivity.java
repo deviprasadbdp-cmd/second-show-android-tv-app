@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
     private TextView diagnosticsPanel;
     private String lastConsoleError = "No JavaScript console errors captured";
     private int lastPageProgress = 0;
-    private boolean softwareRendering = false;
+    private boolean layoutOverrideEnabled = false;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean gatewayLookupInProgress = false;
@@ -63,7 +63,7 @@ public final class MainActivity extends Activity {
     private boolean loadingError = false;
     private boolean finishing = false;
     private long backDownAt = 0L;
-    private long blueDownAt = 0L;
+    private long centerDownAt = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -312,34 +312,33 @@ public final class MainActivity extends Activity {
     private void captureDomDiagnostics() {
         if (webView == null) return;
         String js = "(function(){"
-                + "function brief(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
-                + "var n=(e.id||e.className||'').toString().replace(/\\s+/g,' ').slice(0,22);"
-                + "return [e.tagName,n,[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)],"
-                + "c.display,c.visibility,c.opacity,c.color,c.backgroundColor,(e.innerText||e.textContent||'').trim().slice(0,24)]}"
-                + "var b=document.body,els=b?Array.from(b.children):[],all=Array.from(document.querySelectorAll('body *'));"
-                + "var visible=all.filter(function(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
-                + "return r.width>20&&r.height>15&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.05"
-                + "&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth});"
-                + "var ims=Array.from(document.images),center=document.elementFromPoint(innerWidth/2,innerHeight/2);"
-                + "return JSON.stringify({url:location.href,title:document.title,ready:document.readyState,"
-                + "vp:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,children:els.length,visible:visible.length,"
-                + "img:[ims.filter(function(i){return i.complete&&i.naturalWidth>0}).length,ims.length],"
-                + "canvas:document.querySelectorAll('canvas').length,iframe:document.querySelectorAll('iframe').length,"
-                + "top:els.slice(0,4).map(brief),center:center?brief(center):null,"
-                + "text:(b?b.innerText:'NO BODY').slice(0,90)});})()";
+                + "function box(e){if(!e)return null;var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
+                + "return [e.tagName,e.id||'',Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height),"
+                + "c.display,c.position,c.width,c.height,c.overflow,c.visibility,c.opacity]}"
+                + "var tv=document.getElementById('tvm'),anc=[],n=tv;"
+                + "while(n&&anc.length<4){anc.push(box(n));n=n.parentElement}"
+                + "var kids=tv?Array.from(tv.children).slice(0,4).map(box):[];"
+                + "var rules=[];function scan(rs,ctx){for(var i=0;i<rs.length;i++){var q=rs[i];"
+                + "if(q.selectorText&&/tvm/i.test(q.selectorText))rules.push([ctx,q.cssText.slice(0,130)]);"
+                + "if(q.cssRules)try{scan(q.cssRules,q.conditionText||ctx)}catch(e){}}}"
+                + "var sheets=Array.from(document.styleSheets).slice(0,10).map(function(x){"
+                + "var name=x.href?x.href.split('/').pop():'inline';try{scan(x.cssRules,name);return [name,x.cssRules.length]}"
+                + "catch(e){return [name,'blocked']}});"
+                + "var links=Array.from(document.querySelectorAll('link[rel=stylesheet]')).slice(0,6)"
+                + ".map(function(x){return [x.href.split('/').pop(),!!x.sheet]});"
+                + "return JSON.stringify({url:location.href,ready:document.readyState,vp:[innerWidth,innerHeight],"
+                + "screen:[screen.width,screen.height],dpr:devicePixelRatio,"
+                + "mq:[matchMedia('(min-width:1024px)').matches,matchMedia('(min-width:1280px)').matches,"
+                + "matchMedia('(min-width:1920px)').matches],html:box(document.documentElement),"
+                + "body:box(document.body),tvm:box(tv),anc:anc,kids:kids,styleSheets:sheets.length,"
+                + "links:links,rules:rules.slice(0,6),text:(tv?tv.innerText:'NO TV ROOT').slice(0,60)});})()";
         webView.evaluateJavascript(js, value -> {
             String details = value == null ? "DOM inspection returned no value" : value;
             try {
                 Object parsed = new JSONTokener(details).nextValue();
                 if (parsed instanceof String) details = (String) parsed;
             } catch (Exception ignored) { }
-            updateDiagnostics("DOM snapshot: " + details);
-            webView.postDelayed(() -> {
-                if (!finishing && initialSiteLoaded && diagnosticsPanel != null
-                        && diagnosticsPanel.getVisibility() != View.VISIBLE) {
-                    updateDiagnostics("Page loaded; visible-screen check");
-                }
-            }, 3500L);
+            updateDiagnostics("DOM/layout snapshot: " + details);
         });
     }
 
@@ -347,11 +346,11 @@ public final class MainActivity extends Activity {
         if (diagnosticsPanel == null) return;
         String url = webView == null ? "(WebView unavailable)" : String.valueOf(webView.getUrl());
         String title = webView == null ? "" : String.valueOf(webView.getTitle());
-        String message = "SECOND SHOW RENDER DIAGNOSTICS\n" + event
-                + "\nURL: " + url + "\nTitle: " + title
-                + "\nProgress: " + lastPageProgress + "%  Layer: " + (softwareRendering ? "SOFTWARE" : "HARDWARE")
-                + "\nHold OK/CENTER for 1s to toggle renderer"
-                + "\nJS: " + lastConsoleError;
+        String message = "SECOND SHOW LAYOUT DIAGNOSTICS\\n" + event
+                + "\\nURL: " + url + "\\nTitle: " + title
+                + "\\nProgress: " + lastPageProgress + "%  Layout override: " + (layoutOverrideEnabled ? "ON" : "OFF")
+                + "\\nHold OK/CENTER for 1s to toggle layout test"
+                + "\\nJS: " + lastConsoleError;
         if (message.length() > 1200) message = message.substring(0, 1200);
         diagnosticsPanel.setText(message);
         diagnosticsPanel.setVisibility(View.VISIBLE);
@@ -480,31 +479,46 @@ public final class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
-    private void toggleRendererForDiagnosis() {
-        softwareRendering = !softwareRendering;
-        webView.setLayerType(softwareRendering ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_HARDWARE, null);
-        webView.invalidate();
-        updateDiagnostics("Renderer switched; check whether catalogue becomes visible");
-        Toast.makeText(this, softwareRendering ? "Diagnostic: software rendering" : "Diagnostic: hardware rendering",
-                Toast.LENGTH_LONG).show();
-        webView.postDelayed(this::captureDomDiagnostics, 900L);
+    private void toggleLayoutOverrideForDiagnosis() {
+        layoutOverrideEnabled = !layoutOverrideEnabled;
+        String script;
+        if (layoutOverrideEnabled) {
+            script = "(function(){var id='second-show-layout-test',s=document.getElementById(id);"
+                    + "if(s)s.remove();s=document.createElement('style');s.id=id;"
+                    + "s.textContent='html,body{width:100%!important;height:100%!important;min-width:100%!important;"
+                    + "min-height:100%!important;margin:0!important;padding:0!important}"
+                    + "#tvm{position:fixed!important;top:0!important;left:0!important;right:auto!important;bottom:auto!important;"
+                    + "width:100vw!important;height:100vh!important;min-width:100vw!important;min-height:100vh!important;"
+                    + "max-width:none!important;max-height:none!important;display:block!important;overflow:auto!important;"
+                    + "transform:none!important;visibility:visible!important;opacity:1!important}';"
+                    + "(document.head||document.documentElement).appendChild(s);return 'FORCED';})()";
+        } else {
+            script = "(function(){var s=document.getElementById('second-show-layout-test');if(s)s.remove();return 'RESTORED';})()";
+        }
+        webView.evaluateJavascript(script, value -> updateDiagnostics(
+                layoutOverrideEnabled ? "Temporary #tvm full-screen CSS override enabled"
+                                      : "Original website CSS restored"));
+        Toast.makeText(this, layoutOverrideEnabled
+                ? "Layout test ON — check whether the catalogue appears"
+                : "Layout test OFF — original layout restored", Toast.LENGTH_LONG).show();
+        webView.postDelayed(this::captureDomDiagnostics, 800L);
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        // In this diagnostic build, hold the D-pad OK/center key for one second to toggle rendering.
+        // While diagnostics are visible, hold OK/CENTER for one second to toggle the #tvm layout test.
         if (diagnosticsPanel != null && diagnosticsPanel.getVisibility() == View.VISIBLE
                 && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
                 || event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) blueDownAt = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0) centerDownAt = SystemClock.uptimeMillis();
                 return true;
             }
             if (event.getAction() == KeyEvent.ACTION_UP) {
-                long held = blueDownAt == 0L ? 0L : SystemClock.uptimeMillis() - blueDownAt;
-                blueDownAt = 0L;
-                if (held >= 1000L) toggleRendererForDiagnosis();
-                else Toast.makeText(this, "Hold OK for 1 second to switch renderer", Toast.LENGTH_SHORT).show();
+                long held = centerDownAt == 0L ? 0L : SystemClock.uptimeMillis() - centerDownAt;
+                centerDownAt = 0L;
+                if (held >= 1000L) toggleLayoutOverrideForDiagnosis();
+                else Toast.makeText(this, "Hold OK for 1 second to toggle layout test", Toast.LENGTH_SHORT).show();
                 return true;
             }
         }
@@ -522,15 +536,11 @@ public final class MainActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 long held = backDownAt == 0L ? 0L : SystemClock.uptimeMillis() - backDownAt;
                 backDownAt = 0L;
-                if (held >= LONG_BACK_MS) {
-                    exitApp();
-                } else {
-                    handleShortBack();
-                }
+                if (held >= LONG_BACK_MS) exitApp();
+                else handleShortBack();
                 return true;
             }
         }
-        // Leave D-pad, OK and any media keys to WebView/the site's own player.
         return super.dispatchKeyEvent(event);
     }
 
