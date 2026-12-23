@@ -1,10 +1,8 @@
 package com.secondshow.tv;
 
 import android.app.Activity;
-import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
@@ -26,31 +24,30 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONTokener;
-
-import java.net.URI;
-import java.util.Locale;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Second Show: a simple Android TV shell for BingeBang's own TV interface.
- * The website and its native player remain responsible for catalogue and playback UI.
+ * Second Show player proof of concept.
+ *
+ * This build tests the official BingeAPI embed in Android WebView only.
+ * It intentionally does not load or scrape BingeBang's catalogue pages.
  */
 public final class MainActivity extends Activity {
-    private static final String PREFS = "second_show_settings";
-    private static final String PREF_LAST_DOMAIN = "last_working_domain";
-    private static final String GATEWAY_URL = "https://bingebang.club/";
-    private static final String FALLBACK_DOMAIN = "https://bingebang.sx";
     private static final long LONG_BACK_MS = 750L;
+    private static final String PLAYER_BASE_URL = "https://secondshow.app/";
 
     private FrameLayout root;
     private WebView webView;
     private LinearLayout loadingPanel;
+    private TextView loadingSubtitle;
+    private ProgressBar loadingProgress;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
-    private boolean gatewayLookupInProgress = false;
-    private boolean initialSiteLoaded = false;
-    private boolean finishing = false;
     private long backDownAt = 0L;
+    private boolean finishing = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,15 +56,15 @@ public final class MainActivity extends Activity {
         applyImmersiveMode();
         buildLayout();
         configureWebView();
-        resolveDomainAndOpenTvMode();
+        loadPlayerPage();
     }
 
     private void buildLayout() {
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(8, 9, 13));
+        root.setBackgroundColor(Color.rgb(5, 6, 9));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.rgb(8, 9, 13));
+        webView.setBackgroundColor(Color.BLACK);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         webView.setVerticalScrollBarEnabled(false);
@@ -81,7 +78,7 @@ public final class MainActivity extends Activity {
         loadingPanel = new LinearLayout(this);
         loadingPanel.setOrientation(LinearLayout.VERTICAL);
         loadingPanel.setGravity(Gravity.CENTER);
-        loadingPanel.setBackgroundColor(Color.rgb(8, 9, 13));
+        loadingPanel.setBackgroundColor(Color.rgb(5, 6, 9));
         loadingPanel.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
@@ -95,20 +92,20 @@ public final class MainActivity extends Activity {
         brand.setGravity(Gravity.CENTER);
         loadingPanel.addView(brand);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Opening your TV experience");
-        subtitle.setTextColor(Color.rgb(190, 192, 202));
-        subtitle.setTextSize(16);
-        subtitle.setGravity(Gravity.CENTER);
+        loadingSubtitle = new TextView(this);
+        loadingSubtitle.setText("Opening the BingeAPI player test");
+        loadingSubtitle.setTextColor(Color.rgb(190, 192, 202));
+        loadingSubtitle.setTextSize(16);
+        loadingSubtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subtitleParams.topMargin = dp(12);
-        loadingPanel.addView(subtitle, subtitleParams);
+        loadingPanel.addView(loadingSubtitle, subtitleParams);
 
-        ProgressBar progress = new ProgressBar(this);
+        loadingProgress = new ProgressBar(this);
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         progressParams.topMargin = dp(24);
-        loadingPanel.addView(progress, progressParams);
+        loadingPanel.addView(loadingProgress, progressParams);
 
         root.addView(loadingPanel);
         setContentView(root);
@@ -122,24 +119,20 @@ public final class MainActivity extends Activity {
         settings.setLoadsImagesAutomatically(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        settings.setLoadWithOverviewMode(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        // This app is installed only on a TV: identify it as an Android TV browser unconditionally.
-        String userAgent = settings.getUserAgentString();
-        if (userAgent != null && !userAgent.contains("AndroidTV Leanback")) {
-            settings.setUserAgentString(userAgent + " SecondShow/1.1 AndroidTV Leanback");
-        }
         settings.setTextZoom(100);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setDefaultTextEncodingName("UTF-8");
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(true);
+        settings.setAllowContentAccess(false);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
 
+        // The player iframe needs third-party cookies/storage support in WebView.
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
@@ -147,34 +140,25 @@ public final class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                // Keep normal site navigation and embedded-player flows inside this app.
-                String scheme = request.getUrl().getScheme();
-                return !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)
-                        || "about".equalsIgnoreCase(scheme));
+                // The app only permits secure web navigation.
+                return !"https".equalsIgnoreCase(request.getUrl().getScheme());
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (gatewayLookupInProgress && isGatewayUrl(url)) {
-                    extractCurrentDomainFromGateway();
-                    return;
-                }
-                if (!isGatewayUrl(url)) {
-                    injectScrollbarStyling();
-                    initialSiteLoaded = true;
-                    loadingPanel.setVisibility(View.GONE);
-                    webView.setVisibility(View.VISIBLE);
-                    webView.requestFocus();
-                    CookieManager.getInstance().flush();
-                }
+                loadingPanel.setVisibility(View.GONE);
+                webView.setVisibility(View.VISIBLE);
+                webView.requestFocus();
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame() && gatewayLookupInProgress) {
-                    openFallbackDomain();
+                if (request.isForMainFrame()) {
+                    loadingSubtitle.setText("The player page could not be opened. Check the TV's internet connection.");
+                    loadingProgress.setVisibility(View.GONE);
+                    loadingPanel.setVisibility(View.VISIBLE);
                 }
             }
         });
@@ -203,102 +187,23 @@ public final class MainActivity extends Activity {
             public void onHideCustomView() {
                 leaveFullscreenVideo(false);
             }
-
-            @Override
-            public void onProgressChanged(WebView view, int newProgress) {
-                super.onProgressChanged(view, newProgress);
-                if (newProgress == 100 && initialSiteLoaded) {
-                    CookieManager.getInstance().flush();
-                }
-            }
         });
     }
 
-    private void resolveDomainAndOpenTvMode() {
-        gatewayLookupInProgress = true;
-        webView.setVisibility(View.INVISIBLE);
-        loadingPanel.setVisibility(View.VISIBLE);
-        webView.loadUrl(GATEWAY_URL);
-    }
-
-    private void extractCurrentDomainFromGateway() {
-        String script = "(function(){"
-                + "var as=Array.from(document.querySelectorAll('a[href]'));"
-                + "var a=as.find(function(x){return /Main domain\\s*-\\s*in use now/i.test((x.innerText||x.textContent||'').trim());});"
-                + "if(!a){a=as.find(function(x){return /Enter BingeBang/i.test((x.innerText||x.textContent||'').trim());});}"
-                + "return a ? a.href : '';"
-                + "})();";
-        webView.evaluateJavascript(script, value -> {
-            String candidate = null;
-            try {
-                Object parsed = new JSONTokener(value == null ? "null" : value).nextValue();
-                if (parsed instanceof String) candidate = (String) parsed;
-            } catch (Exception ignored) {
-                // The gateway may have changed its markup; use the last known working domain.
+    private void loadPlayerPage() {
+        try (InputStream input = getAssets().open("player.html");
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
             }
-            String domain = validateGatewayDomain(candidate);
-            if (domain != null) {
-                saveDomain(domain);
-                openSiteHome(domain);
-            } else {
-                openFallbackDomain();
-            }
-        });
-    }
-
-    private String validateGatewayDomain(String candidate) {
-        if (candidate == null || candidate.trim().isEmpty()) return null;
-        try {
-            URI uri = URI.create(candidate.trim());
-            if (!"https".equalsIgnoreCase(uri.getScheme())) return null;
-            String host = uri.getHost();
-            if (host == null || host.equalsIgnoreCase("bingebang.club")
-                    || host.equalsIgnoreCase("discord.gg")
-                    || host.equalsIgnoreCase("bingeapi.com")) return null;
-            return "https://" + host.toLowerCase(Locale.ROOT);
-        } catch (Exception ignored) {
-            return null;
+            String html = new String(output.toByteArray(), StandardCharsets.UTF_8);
+            webView.loadDataWithBaseURL(PLAYER_BASE_URL, html, "text/html", "UTF-8", null);
+        } catch (IOException error) {
+            loadingSubtitle.setText("The built-in player page is missing. Reinstall Second Show.");
+            loadingProgress.setVisibility(View.GONE);
         }
-    }
-
-    private void openFallbackDomain() {
-        gatewayLookupInProgress = false;
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String saved = prefs.getString(PREF_LAST_DOMAIN, FALLBACK_DOMAIN);
-        String safe = validateGatewayDomain(saved);
-        openSiteHome(safe == null ? FALLBACK_DOMAIN : safe);
-    }
-
-    private void openSiteHome(String domain) {
-        gatewayLookupInProgress = false;
-        String normalized = domain.endsWith("/") ? domain : domain + "/";
-        // Follow the same entry flow as the TV browser: let BingeBang detect the TV
-        // and present its own "Keep TV mode" / "Use normal computer mode" choice.
-        webView.clearHistory();
-        webView.loadUrl(normalized);
-    }
-
-    private void saveDomain(String domain) {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(PREF_LAST_DOMAIN, domain)
-                .apply();
-    }
-
-    private boolean isGatewayUrl(String url) {
-        return url != null && Uri.parse(url).getHost() != null
-                && "bingebang.club".equalsIgnoreCase(Uri.parse(url).getHost());
-    }
-
-    private void injectScrollbarStyling() {
-        String script = "(function(){"
-                + "if(!document.documentElement)return;"
-                + "var id='second-show-scrollbar-style';"
-                + "if(document.getElementById(id))return;"
-                + "var s=document.createElement('style');s.id=id;"
-                + "s.textContent='html,body,*::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}html,body{scrollbar-width:none!important;-ms-overflow-style:none!important}';"
-                + "document.documentElement.appendChild(s);"
-                + "})();";
-        webView.evaluateJavascript(script, null);
     }
 
     private void leaveFullscreenVideo(boolean notifyPage) {
@@ -311,7 +216,9 @@ public final class MainActivity extends Activity {
         WebChromeClient.CustomViewCallback callback = customViewCallback;
         customViewCallback = null;
         if (notifyPage && callback != null) {
-            try { callback.onCustomViewHidden(); } catch (Exception ignored) { }
+            try {
+                callback.onCustomViewHidden();
+            } catch (Exception ignored) { }
         }
         applyImmersiveMode();
         webView.requestFocus();
@@ -334,11 +241,14 @@ public final class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) backDownAt = SystemClock.uptimeMillis();
+                if (event.getRepeatCount() == 0) {
+                    backDownAt = SystemClock.uptimeMillis();
+                }
                 return true;
             }
             if (event.getAction() == KeyEvent.ACTION_UP) {
-                long held = backDownAt == 0L ? 0L : SystemClock.uptimeMillis() - backDownAt;
+                long held = backDownAt == 0L
+                        ? 0L : SystemClock.uptimeMillis() - backDownAt;
                 backDownAt = 0L;
                 if (held >= LONG_BACK_MS) {
                     exitApp();
@@ -348,17 +258,13 @@ public final class MainActivity extends Activity {
                 return true;
             }
         }
-        // Leave D-pad, OK and any media keys to WebView/the site's own player.
+        // D-pad, OK and media keys are passed to the BingeAPI player in WebView.
         return super.dispatchKeyEvent(event);
     }
 
     private void handleShortBack() {
         if (customVideoView != null) {
             leaveFullscreenVideo(true);
-            return;
-        }
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
         } else {
             Toast.makeText(this, "Hold BACK to exit Second Show", Toast.LENGTH_SHORT).show();
         }
@@ -366,7 +272,9 @@ public final class MainActivity extends Activity {
 
     private void exitApp() {
         finishing = true;
-        if (customVideoView != null) leaveFullscreenVideo(true);
+        if (customVideoView != null) {
+            leaveFullscreenVideo(true);
+        }
         if (webView != null) {
             webView.stopLoading();
             CookieManager.getInstance().flush();
@@ -379,7 +287,7 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // Back handling is implemented in dispatchKeyEvent to distinguish a long press.
+        // Back handling is implemented in dispatchKeyEvent for long-press support.
     }
 
     @Override
