@@ -10,8 +10,8 @@ android {
         applicationId 'com.secondshow.tv'
         minSdk 28
         targetSdk 28
-        versionCode 12
-        versionName '1.1.0-native-tv-prompt'
+        versionCode 13
+        versionName '1.1.1-android-tv-detection'
     }
 
     compileOptions {
