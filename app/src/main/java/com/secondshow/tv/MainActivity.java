@@ -350,7 +350,7 @@ public final class MainActivity extends Activity {
         String message = "SECOND SHOW RENDER DIAGNOSTICS\n" + event
                 + "\nURL: " + url + "\nTitle: " + title
                 + "\nProgress: " + lastPageProgress + "%  Layer: " + (softwareRendering ? "SOFTWARE" : "HARDWARE")
-                + "\nHold BLUE for 1s to toggle renderer"
+                + "\nHold OK/CENTER for 1s to toggle renderer"
                 + "\nJS: " + lastConsoleError;
         if (message.length() > 1200) message = message.substring(0, 1200);
         diagnosticsPanel.setText(message);
@@ -492,8 +492,10 @@ public final class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        // Hold the remote's BLUE colour key for one second to toggle renderer diagnostics.
-        if (event.getKeyCode() == KeyEvent.KEYCODE_PROG_BLUE) {
+        // In this diagnostic build, hold the D-pad OK/center key for one second to toggle rendering.
+        if (diagnosticsPanel != null && diagnosticsPanel.getVisibility() == View.VISIBLE
+                && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
+                || event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) blueDownAt = SystemClock.uptimeMillis();
                 return true;
@@ -502,7 +504,7 @@ public final class MainActivity extends Activity {
                 long held = blueDownAt == 0L ? 0L : SystemClock.uptimeMillis() - blueDownAt;
                 blueDownAt = 0L;
                 if (held >= 1000L) toggleRendererForDiagnosis();
-                else Toast.makeText(this, "Hold BLUE for 1 second to switch renderer", Toast.LENGTH_SHORT).show();
+                else Toast.makeText(this, "Hold OK for 1 second to switch renderer", Toast.LENGTH_SHORT).show();
                 return true;
             }
         }
