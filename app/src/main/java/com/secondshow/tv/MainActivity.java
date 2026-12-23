@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -50,6 +51,9 @@ public final class MainActivity extends Activity {
     private LinearLayout loadingPanel;
     private TextView loadingSubtitle;
     private ProgressBar loadingProgress;
+    private TextView diagnosticsPanel;
+    private String lastConsoleError = "No JavaScript console errors captured";
+    private int lastPageProgress = 0;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean gatewayLookupInProgress = false;
@@ -120,6 +124,16 @@ public final class MainActivity extends Activity {
         loadingPanel.addView(progress, progressParams);
 
         root.addView(loadingPanel);
+
+        diagnosticsPanel = new TextView(this);
+        diagnosticsPanel.setTextColor(Color.WHITE);
+        diagnosticsPanel.setTextSize(12);
+        diagnosticsPanel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        diagnosticsPanel.setBackgroundColor(Color.argb(220, 12, 14, 20));
+        diagnosticsPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams diagnosticsParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        root.addView(diagnosticsPanel, diagnosticsParams);
         setContentView(root);
     }
 
@@ -187,6 +201,7 @@ public final class MainActivity extends Activity {
                 if (!isGatewayUrl(url)) {
                     finishInitialSiteLoad();
                     injectScrollbarStyling();
+                    captureDomDiagnostics();
                     CookieManager.getInstance().flush();
                 }
             }
@@ -196,14 +211,14 @@ public final class MainActivity extends Activity {
                 super.onReceivedError(view, request, error);
                 if (!request.isForMainFrame()) return;
                 if (gatewayLookupInProgress) openFallbackDomain();
-                else showLoadError("Web error " + error.getErrorCode());
+                else showLoadError("Web error " + error.getErrorCode() + ": " + error.getDescription());
             }
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
                 super.onReceivedHttpError(view, request, response);
                 if (request.isForMainFrame() && response.getStatusCode() >= 400) {
-                    showLoadError("HTTP " + response.getStatusCode());
+                    showLoadError("HTTP " + response.getStatusCode() + " " + response.getReasonPhrase());
                 }
             }
 
@@ -240,7 +255,20 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR
+                        || consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                    lastConsoleError = consoleMessage.messageLevel() + ": "
+                            + consoleMessage.message() + " (" + consoleMessage.sourceId()
+                            + ":" + consoleMessage.lineNumber() + ")";
+                    if (initialSiteLoaded) updateDiagnostics("JavaScript console message");
+                }
+                return super.onConsoleMessage(consoleMessage);
+            }
+
+            @Override
             public void onProgressChanged(WebView view, int newProgress) {
+                lastPageProgress = newProgress;
                 super.onProgressChanged(view, newProgress);
                 if (newProgress == 100 && initialSiteLoaded) {
                     CookieManager.getInstance().flush();
@@ -266,15 +294,56 @@ public final class MainActivity extends Activity {
         loadingPanel.setVisibility(View.GONE);
         webView.setVisibility(View.VISIBLE);
         webView.requestFocus();
+        webView.postDelayed(() -> {
+            if (!finishing && initialSiteLoaded && diagnosticsPanel != null
+                    && diagnosticsPanel.getVisibility() != View.VISIBLE) {
+                updateDiagnostics("Page loaded; checking rendered content");
+            }
+        }, 3500L);
         if (clearGatewayHistoryAfterInitialLoad) {
             webView.clearHistory();
             clearGatewayHistoryAfterInitialLoad = false;
         }
     }
 
+    private void captureDomDiagnostics() {
+        if (webView == null) return;
+        String js = "(function(){return JSON.stringify({url:location.href,title:document.title,ready:document.readyState,"
+                + "bodyText:(document.body?document.body.innerText:'NO BODY').slice(0,260),"
+                + "bodyChildren:(document.body?document.body.children.length:-1),"
+                + "viewport:window.innerWidth+'x'+window.innerHeight});})()";
+        webView.evaluateJavascript(js, value -> {
+            String details = value == null ? "DOM inspection returned no value" : value;
+            try {
+                Object parsed = new JSONTokener(details).nextValue();
+                if (parsed instanceof String) details = (String) parsed;
+            } catch (Exception ignored) { }
+            updateDiagnostics("DOM snapshot: " + details);
+            webView.postDelayed(() -> {
+                if (!finishing && initialSiteLoaded && diagnosticsPanel != null
+                        && diagnosticsPanel.getVisibility() != View.VISIBLE) {
+                    updateDiagnostics("Page loaded; visible-screen check");
+                }
+            }, 3500L);
+        });
+    }
+
+    private void updateDiagnostics(String event) {
+        if (diagnosticsPanel == null) return;
+        String url = webView == null ? "(WebView unavailable)" : String.valueOf(webView.getUrl());
+        String title = webView == null ? "" : String.valueOf(webView.getTitle());
+        String message = "SECOND SHOW DIAGNOSTICS\\n" + event
+                + "\\nURL: " + url + "\\nTitle: " + title
+                + "\\nProgress: " + lastPageProgress + "%\\nJS: " + lastConsoleError;
+        if (message.length() > 900) message = message.substring(0, 900);
+        diagnosticsPanel.setText(message);
+        diagnosticsPanel.setVisibility(View.VISIBLE);
+    }
+
     private void showLoadError(String detail) {
         if (initialSiteLoaded) return;
         loadingError = true;
+        updateDiagnostics("Load failure: " + detail);
         loadingProgress.setVisibility(View.GONE);
         loadingSubtitle.setText("Unable to open BingeBang (" + detail + "). Press OK to retry.");
         loadingPanel.setVisibility(View.VISIBLE);
