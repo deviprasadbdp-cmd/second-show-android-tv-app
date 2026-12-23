@@ -346,11 +346,11 @@ public final class MainActivity extends Activity {
         if (diagnosticsPanel == null) return;
         String url = webView == null ? "(WebView unavailable)" : String.valueOf(webView.getUrl());
         String title = webView == null ? "" : String.valueOf(webView.getTitle());
-        String message = "SECOND SHOW LAYOUT DIAGNOSTICS\\n" + event
-                + "\\nURL: " + url + "\\nTitle: " + title
-                + "\\nProgress: " + lastPageProgress + "%  Layout override: " + (layoutOverrideEnabled ? "ON" : "OFF")
-                + "\\nHold OK/CENTER for 1s to toggle layout test"
-                + "\\nJS: " + lastConsoleError;
+        String message = "SECOND SHOW LAYOUT DIAGNOSTICS\n" + event
+                + "\nURL: " + url + "\nTitle: " + title
+                + "\nProgress: " + lastPageProgress + "%  Layout override: " + (layoutOverrideEnabled ? "ON" : "OFF")
+                + "\nHold OK/CENTER for 1s to toggle layout test"
+                + "\nJS: " + lastConsoleError;
         if (message.length() > 1200) message = message.substring(0, 1200);
         diagnosticsPanel.setText(message);
         diagnosticsPanel.setVisibility(View.VISIBLE);
