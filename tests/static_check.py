@@ -1,5 +1,5 @@
 from pathlib import Path
-import re
+import re  # Used to validate the Android minimum SDK declaration.
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
