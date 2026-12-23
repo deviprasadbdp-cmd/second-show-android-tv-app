@@ -3,7 +3,7 @@ name: Build Second Show APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, 'poc/**' ]
+    branches: [ main, 'poc/**', 'feature/**' ]
 
 jobs:
   build:
