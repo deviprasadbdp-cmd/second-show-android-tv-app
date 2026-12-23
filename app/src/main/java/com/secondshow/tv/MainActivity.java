@@ -1,8 +1,6 @@
 package com.secondshow.tv;
 
 import android.app.Activity;
-import android.app.UiModeManager;
-import android.content.res.Configuration;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -126,14 +124,10 @@ public final class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        UiModeManager uiMode = (UiModeManager) getSystemService(UI_MODE_SERVICE);
-        boolean isTelevision = uiMode != null
-                && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
-        if (isTelevision) {
-            String userAgent = settings.getUserAgentString();
-            if (userAgent != null && !userAgent.contains("AndroidTV Leanback")) {
-                settings.setUserAgentString(userAgent + " SecondShow/1.1 AndroidTV Leanback");
-            }
+        // This app is installed only on a TV: identify it as an Android TV browser unconditionally.
+        String userAgent = settings.getUserAgentString();
+        if (userAgent != null && !userAgent.contains("AndroidTV Leanback")) {
+            settings.setUserAgentString(userAgent + " SecondShow/1.1 AndroidTV Leanback");
         }
         settings.setTextZoom(100);
         settings.setSupportZoom(false);

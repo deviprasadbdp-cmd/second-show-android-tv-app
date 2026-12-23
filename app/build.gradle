@@ -10,8 +10,8 @@ android {
         applicationId 'com.secondshow.tv'
         minSdk 28
         targetSdk 28
-        versionCode 13
-        versionName '1.1.1-android-tv-detection'
+        versionCode 14
+        versionName '1.1.2-webview-compatibility'
     }
 
     compileOptions {
