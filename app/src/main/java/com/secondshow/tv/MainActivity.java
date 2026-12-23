@@ -311,22 +311,21 @@ public final class MainActivity extends Activity {
     private void captureDomDiagnostics() {
         if (webView == null) return;
         String js = "(function(){"
-                + "function brief(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return "
-                + "{tag:e.tagName,id:e.id||'',cls:typeof e.className==='string'?e.className.slice(0,70):'',"
-                + "xywh:[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)],"
-                + "display:c.display,vis:c.visibility,op:c.opacity,color:c.color,bg:c.backgroundColor,"
-                + "z:c.zIndex,txt:(e.innerText||e.textContent||'').trim().slice(0,55)}}}"
+                + "function brief(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
+                + "var n=(e.id||e.className||'').toString().replace(/\\s+/g,' ').slice(0,22);"
+                + "return [e.tagName,n,[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)],"
+                + "c.display,c.visibility,c.opacity,c.color,c.backgroundColor,(e.innerText||e.textContent||'').trim().slice(0,24)]}"
                 + "var b=document.body,els=b?Array.from(b.children):[],all=Array.from(document.querySelectorAll('body *'));"
                 + "var visible=all.filter(function(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
                 + "return r.width>20&&r.height>15&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.05"
                 + "&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth});"
-                + "var ims=Array.from(document.images);var center=document.elementFromPoint(innerWidth/2,innerHeight/2);"
+                + "var ims=Array.from(document.images),center=document.elementFromPoint(innerWidth/2,innerHeight/2);"
                 + "return JSON.stringify({url:location.href,title:document.title,ready:document.readyState,"
-                + "viewport:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,body:brief(b),"
-                + "bodyChildren:els.length,top:els.slice(0,7).map(brief),visibleElements:visible.length,"
-                + "images:ims.length,imagesLoaded:ims.filter(function(i){return i.complete&&i.naturalWidth>0}).length,"
-                + "center:center?brief(center):null,bodyText:(b?b.innerText:'NO BODY').slice(0,140)});"
-                + "})()";
+                + "vp:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,children:els.length,visible:visible.length,"
+                + "img:[ims.filter(function(i){return i.complete&&i.naturalWidth>0}).length,ims.length],"
+                + "canvas:document.querySelectorAll('canvas').length,iframe:document.querySelectorAll('iframe').length,"
+                + "top:els.slice(0,4).map(brief),center:center?brief(center):null,"
+                + "text:(b?b.innerText:'NO BODY').slice(0,90)});})()";
         webView.evaluateJavascript(js, value -> {
             String details = value == null ? "DOM inspection returned no value" : value;
             try {
@@ -351,7 +350,7 @@ public final class MainActivity extends Activity {
                 + "\nURL: " + url + "\nTitle: " + title
                 + "\nProgress: " + lastPageProgress + "%  Layer: " + (softwareRendering ? "SOFTWARE" : "HARDWARE")
                 + "\nJS: " + lastConsoleError;
-        if (message.length() > 900) message = message.substring(0, 900);
+        if (message.length() > 1200) message = message.substring(0, 1200);
         diagnosticsPanel.setText(message);
         diagnosticsPanel.setVisibility(View.VISIBLE);
     }
