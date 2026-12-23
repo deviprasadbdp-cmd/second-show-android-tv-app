@@ -63,6 +63,7 @@ public final class MainActivity extends Activity {
     private boolean loadingError = false;
     private boolean finishing = false;
     private long backDownAt = 0L;
+    private long blueDownAt = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -349,6 +350,7 @@ public final class MainActivity extends Activity {
         String message = "SECOND SHOW RENDER DIAGNOSTICS\n" + event
                 + "\nURL: " + url + "\nTitle: " + title
                 + "\nProgress: " + lastPageProgress + "%  Layer: " + (softwareRendering ? "SOFTWARE" : "HARDWARE")
+                + "\nHold BLUE for 1s to toggle renderer"
                 + "\nJS: " + lastConsoleError;
         if (message.length() > 1200) message = message.substring(0, 1200);
         diagnosticsPanel.setText(message);
@@ -490,9 +492,19 @@ public final class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && event.getAction() == KeyEvent.ACTION_UP) {
-            toggleRendererForDiagnosis();
-            return true;
+        // Hold the remote's BLUE colour key for one second to toggle renderer diagnostics.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_PROG_BLUE) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) blueDownAt = SystemClock.uptimeMillis();
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                long held = blueDownAt == 0L ? 0L : SystemClock.uptimeMillis() - blueDownAt;
+                blueDownAt = 0L;
+                if (held >= 1000L) toggleRendererForDiagnosis();
+                else Toast.makeText(this, "Hold BLUE for 1 second to switch renderer", Toast.LENGTH_SHORT).show();
+                return true;
+            }
         }
         if (loadingError && event.getAction() == KeyEvent.ACTION_UP
                 && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
