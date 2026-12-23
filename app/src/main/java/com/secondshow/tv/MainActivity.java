@@ -332,9 +332,9 @@ public final class MainActivity extends Activity {
         if (diagnosticsPanel == null) return;
         String url = webView == null ? "(WebView unavailable)" : String.valueOf(webView.getUrl());
         String title = webView == null ? "" : String.valueOf(webView.getTitle());
-        String message = "SECOND SHOW DIAGNOSTICS\\n" + event
-                + "\\nURL: " + url + "\\nTitle: " + title
-                + "\\nProgress: " + lastPageProgress + "%\\nJS: " + lastConsoleError;
+        String message = "SECOND SHOW DIAGNOSTICS\n" + event
+                + "\nURL: " + url + "\nTitle: " + title
+                + "\nProgress: " + lastPageProgress + "%\nJS: " + lastConsoleError;
         if (message.length() > 900) message = message.substring(0, 900);
         diagnosticsPanel.setText(message);
         diagnosticsPanel.setVisibility(View.VISIBLE);
