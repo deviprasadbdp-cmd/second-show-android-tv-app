@@ -29,9 +29,26 @@
   <!-- Official BingeAPI embed. No undocumented stream URLs or private endpoints are used. -->
   <iframe
     id="bingeapi-player"
+    tabindex="0"
     src="https://bingeapi.st/embed/movie/27205?autoplay=0&amp;theme=dark&amp;right_click=0"
     allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
     allowfullscreen>
   </iframe>
+  <script>
+    // The player is cross-origin, so the parent cannot reach its internal controls.
+    // It can, however, explicitly place keyboard focus on the iframe element.
+    // Do this after the embedded document finishes loading so D-pad/OK input
+    // is delivered to the player rather than the surrounding WebView page.
+    (function () {
+      var player = document.getElementById("bingeapi-player");
+      if (!player) return;
+      player.addEventListener("load", function () {
+        player.focus();
+      });
+      window.addEventListener("load", function () {
+        player.focus();
+      });
+    })();
+  </script>
 </body>
 </html>
