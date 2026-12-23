@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     private TextView diagnosticsPanel;
     private String lastConsoleError = "No JavaScript console errors captured";
     private int lastPageProgress = 0;
+    private boolean softwareRendering = false;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean gatewayLookupInProgress = false;
@@ -139,6 +140,7 @@ public final class MainActivity extends Activity {
 
     private void configureWebView() {
         WebSettings settings = webView.getSettings();
+        WebView.setWebContentsDebuggingEnabled(true);
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
@@ -308,10 +310,23 @@ public final class MainActivity extends Activity {
 
     private void captureDomDiagnostics() {
         if (webView == null) return;
-        String js = "(function(){return JSON.stringify({url:location.href,title:document.title,ready:document.readyState,"
-                + "bodyText:(document.body?document.body.innerText:'NO BODY').slice(0,260),"
-                + "bodyChildren:(document.body?document.body.children.length:-1),"
-                + "viewport:window.innerWidth+'x'+window.innerHeight});})()";
+        String js = "(function(){"
+                + "function brief(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);return "
+                + "{tag:e.tagName,id:e.id||'',cls:typeof e.className==='string'?e.className.slice(0,70):'',"
+                + "xywh:[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)],"
+                + "display:c.display,vis:c.visibility,op:c.opacity,color:c.color,bg:c.backgroundColor,"
+                + "z:c.zIndex,txt:(e.innerText||e.textContent||'').trim().slice(0,55)}}}"
+                + "var b=document.body,els=b?Array.from(b.children):[],all=Array.from(document.querySelectorAll('body *'));"
+                + "var visible=all.filter(function(e){var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
+                + "return r.width>20&&r.height>15&&c.display!=='none'&&c.visibility!=='hidden'&&Number(c.opacity)>0.05"
+                + "&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth});"
+                + "var ims=Array.from(document.images);var center=document.elementFromPoint(innerWidth/2,innerHeight/2);"
+                + "return JSON.stringify({url:location.href,title:document.title,ready:document.readyState,"
+                + "viewport:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,body:brief(b),"
+                + "bodyChildren:els.length,top:els.slice(0,7).map(brief),visibleElements:visible.length,"
+                + "images:ims.length,imagesLoaded:ims.filter(function(i){return i.complete&&i.naturalWidth>0}).length,"
+                + "center:center?brief(center):null,bodyText:(b?b.innerText:'NO BODY').slice(0,140)});"
+                + "})()";
         webView.evaluateJavascript(js, value -> {
             String details = value == null ? "DOM inspection returned no value" : value;
             try {
@@ -332,9 +347,10 @@ public final class MainActivity extends Activity {
         if (diagnosticsPanel == null) return;
         String url = webView == null ? "(WebView unavailable)" : String.valueOf(webView.getUrl());
         String title = webView == null ? "" : String.valueOf(webView.getTitle());
-        String message = "SECOND SHOW DIAGNOSTICS\n" + event
+        String message = "SECOND SHOW RENDER DIAGNOSTICS\n" + event
                 + "\nURL: " + url + "\nTitle: " + title
-                + "\nProgress: " + lastPageProgress + "%\nJS: " + lastConsoleError;
+                + "\nProgress: " + lastPageProgress + "%  Layer: " + (softwareRendering ? "SOFTWARE" : "HARDWARE")
+                + "\nJS: " + lastConsoleError;
         if (message.length() > 900) message = message.substring(0, 900);
         diagnosticsPanel.setText(message);
         diagnosticsPanel.setVisibility(View.VISIBLE);
@@ -463,8 +479,22 @@ public final class MainActivity extends Activity {
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
+    private void toggleRendererForDiagnosis() {
+        softwareRendering = !softwareRendering;
+        webView.setLayerType(softwareRendering ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_HARDWARE, null);
+        webView.invalidate();
+        updateDiagnostics("Renderer switched; check whether catalogue becomes visible");
+        Toast.makeText(this, softwareRendering ? "Diagnostic: software rendering" : "Diagnostic: hardware rendering",
+                Toast.LENGTH_LONG).show();
+        webView.postDelayed(this::captureDomDiagnostics, 900L);
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && event.getAction() == KeyEvent.ACTION_UP) {
+            toggleRendererForDiagnosis();
+            return true;
+        }
         if (loadingError && event.getAction() == KeyEvent.ACTION_UP
                 && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
                 || event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
