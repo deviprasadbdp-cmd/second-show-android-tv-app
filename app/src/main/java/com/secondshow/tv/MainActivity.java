@@ -1,0 +1,405 @@
+package com.secondshow.tv;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONTokener;
+
+import java.net.URI;
+import java.util.Locale;
+
+/**
+ * Second Show: a simple Android TV shell for BingeBang's own TV interface.
+ * The website and its native player remain responsible for catalogue and playback UI.
+ */
+public final class MainActivity extends Activity {
+    private static final String PREFS = "second_show_settings";
+    private static final String PREF_LAST_DOMAIN = "last_working_domain";
+    private static final String GATEWAY_URL = "https://bingebang.club/";
+    private static final String FALLBACK_DOMAIN = "https://bingebang.sx";
+    private static final String TV_PATH = "/tv-mode";
+    private static final long LONG_BACK_MS = 750L;
+
+    private FrameLayout root;
+    private WebView webView;
+    private LinearLayout loadingPanel;
+    private View customVideoView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
+    private boolean gatewayLookupInProgress = false;
+    private boolean initialSiteLoaded = false;
+    private boolean finishing = false;
+    private long backDownAt = 0L;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyImmersiveMode();
+        buildLayout();
+        configureWebView();
+        resolveDomainAndOpenTvMode();
+    }
+
+    private void buildLayout() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(8, 9, 13));
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.rgb(8, 9, 13));
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(webView);
+
+        loadingPanel = new LinearLayout(this);
+        loadingPanel.setOrientation(LinearLayout.VERTICAL);
+        loadingPanel.setGravity(Gravity.CENTER);
+        loadingPanel.setBackgroundColor(Color.rgb(8, 9, 13));
+        loadingPanel.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView brand = new TextView(this);
+        brand.setText("SECOND SHOW");
+        brand.setTextColor(Color.rgb(230, 184, 92));
+        brand.setTextSize(30);
+        brand.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        brand.setLetterSpacing(0.12f);
+        brand.setGravity(Gravity.CENTER);
+        loadingPanel.addView(brand);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Opening your TV experience");
+        subtitle.setTextColor(Color.rgb(190, 192, 202));
+        subtitle.setTextSize(16);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(12);
+        loadingPanel.addView(subtitle, subtitleParams);
+
+        ProgressBar progress = new ProgressBar(this);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        progressParams.topMargin = dp(24);
+        loadingPanel.addView(progress, progressParams);
+
+        root.addView(loadingPanel);
+        setContentView(root);
+    }
+
+    private void configureWebView() {
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setLoadsImagesAutomatically(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(false);
+        settings.setTextZoom(100);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setDefaultTextEncodingName("UTF-8");
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(webView, true);
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                // Keep normal site navigation and embedded-player flows inside this app.
+                String scheme = request.getUrl().getScheme();
+                return !("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)
+                        || "about".equalsIgnoreCase(scheme));
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (gatewayLookupInProgress && isGatewayUrl(url)) {
+                    extractCurrentDomainFromGateway();
+                    return;
+                }
+                if (!isGatewayUrl(url)) {
+                    injectScrollbarStyling();
+                    initialSiteLoaded = true;
+                    loadingPanel.setVisibility(View.GONE);
+                    webView.setVisibility(View.VISIBLE);
+                    webView.requestFocus();
+                    CookieManager.getInstance().flush();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame() && gatewayLookupInProgress) {
+                    openFallbackDomain();
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                if (customVideoView != null) {
+                    callback.onCustomViewHidden();
+                    return;
+                }
+                customVideoView = view;
+                customViewCallback = callback;
+                customVideoView.setFocusable(true);
+                customVideoView.setFocusableInTouchMode(true);
+                webView.setVisibility(View.GONE);
+                loadingPanel.setVisibility(View.GONE);
+                root.addView(customVideoView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
+                customVideoView.requestFocus();
+                applyImmersiveMode();
+            }
+
+            @Override
+            public void onHideCustomView() {
+                leaveFullscreenVideo(false);
+            }
+
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                super.onProgressChanged(view, newProgress);
+                if (newProgress == 100 && initialSiteLoaded) {
+                    CookieManager.getInstance().flush();
+                }
+            }
+        });
+    }
+
+    private void resolveDomainAndOpenTvMode() {
+        gatewayLookupInProgress = true;
+        webView.setVisibility(View.INVISIBLE);
+        loadingPanel.setVisibility(View.VISIBLE);
+        webView.loadUrl(GATEWAY_URL);
+    }
+
+    private void extractCurrentDomainFromGateway() {
+        String script = "(function(){"
+                + "var as=Array.from(document.querySelectorAll('a[href]'));"
+                + "var a=as.find(function(x){return /Main domain\\s*-\\s*in use now/i.test((x.innerText||x.textContent||'').trim());});"
+                + "if(!a){a=as.find(function(x){return /Enter BingeBang/i.test((x.innerText||x.textContent||'').trim());});}"
+                + "return a ? a.href : '';"
+                + "})();";
+        webView.evaluateJavascript(script, value -> {
+            String candidate = null;
+            try {
+                Object parsed = new JSONTokener(value == null ? "null" : value).nextValue();
+                if (parsed instanceof String) candidate = (String) parsed;
+            } catch (Exception ignored) {
+                // The gateway may have changed its markup; use the last known working domain.
+            }
+            String domain = validateGatewayDomain(candidate);
+            if (domain != null) {
+                saveDomain(domain);
+                openTvMode(domain);
+            } else {
+                openFallbackDomain();
+            }
+        });
+    }
+
+    private String validateGatewayDomain(String candidate) {
+        if (candidate == null || candidate.trim().isEmpty()) return null;
+        try {
+            URI uri = URI.create(candidate.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return null;
+            String host = uri.getHost();
+            if (host == null || host.equalsIgnoreCase("bingebang.club")
+                    || host.equalsIgnoreCase("discord.gg")
+                    || host.equalsIgnoreCase("bingeapi.com")) return null;
+            return "https://" + host.toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void openFallbackDomain() {
+        gatewayLookupInProgress = false;
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String saved = prefs.getString(PREF_LAST_DOMAIN, FALLBACK_DOMAIN);
+        String safe = validateGatewayDomain(saved);
+        openTvMode(safe == null ? FALLBACK_DOMAIN : safe);
+    }
+
+    private void openTvMode(String domain) {
+        gatewayLookupInProgress = false;
+        String normalized = domain.endsWith("/") ? domain.substring(0, domain.length() - 1) : domain;
+        // Do not leave the gateway page in browser history; Back at the TV home should not exit TV mode.
+        webView.clearHistory();
+        webView.loadUrl(normalized + TV_PATH);
+    }
+
+    private void saveDomain(String domain) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(PREF_LAST_DOMAIN, domain)
+                .apply();
+    }
+
+    private boolean isGatewayUrl(String url) {
+        return url != null && Uri.parse(url).getHost() != null
+                && "bingebang.club".equalsIgnoreCase(Uri.parse(url).getHost());
+    }
+
+    private void injectScrollbarStyling() {
+        String script = "(function(){"
+                + "if(!document.documentElement)return;"
+                + "var id='second-show-scrollbar-style';"
+                + "if(document.getElementById(id))return;"
+                + "var s=document.createElement('style');s.id=id;"
+                + "s.textContent='html,body,*::-webkit-scrollbar{width:0!important;height:0!important;display:none!important}html,body{scrollbar-width:none!important;-ms-overflow-style:none!important}';"
+                + "document.documentElement.appendChild(s);"
+                + "})();";
+        webView.evaluateJavascript(script, null);
+    }
+
+    private void leaveFullscreenVideo(boolean notifyPage) {
+        if (customVideoView == null) return;
+        try {
+            root.removeView(customVideoView);
+        } catch (Exception ignored) { }
+        customVideoView = null;
+        webView.setVisibility(View.VISIBLE);
+        WebChromeClient.CustomViewCallback callback = customViewCallback;
+        customViewCallback = null;
+        if (notifyPage && callback != null) {
+            try { callback.onCustomViewHidden(); } catch (Exception ignored) { }
+        }
+        applyImmersiveMode();
+        webView.requestFocus();
+    }
+
+    private void applyImmersiveMode() {
+        Window window = getWindow();
+        window.setStatusBarColor(Color.BLACK);
+        window.setNavigationBarColor(Color.BLACK);
+        window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) backDownAt = SystemClock.uptimeMillis();
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                long held = backDownAt == 0L ? 0L : SystemClock.uptimeMillis() - backDownAt;
+                backDownAt = 0L;
+                if (held >= LONG_BACK_MS) {
+                    exitApp();
+                } else {
+                    handleShortBack();
+                }
+                return true;
+            }
+        }
+        // Leave D-pad, OK and any media keys to WebView/the site's own player.
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void handleShortBack() {
+        if (customVideoView != null) {
+            leaveFullscreenVideo(true);
+            return;
+        }
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            Toast.makeText(this, "Hold BACK to exit Second Show", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void exitApp() {
+        finishing = true;
+        if (customVideoView != null) leaveFullscreenVideo(true);
+        if (webView != null) {
+            webView.stopLoading();
+            CookieManager.getInstance().flush();
+            webView.onPause();
+            webView.destroy();
+            webView = null;
+        }
+        finishAndRemoveTask();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // Back handling is implemented in dispatchKeyEvent to distinguish a long press.
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null) webView.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveMode();
+        if (webView != null) webView.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (!finishing && webView != null) {
+            CookieManager.getInstance().flush();
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}
