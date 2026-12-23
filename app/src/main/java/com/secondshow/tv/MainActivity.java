@@ -484,27 +484,39 @@ public final class MainActivity extends Activity {
         layoutOverrideEnabled = !layoutOverrideEnabled;
         String script;
         if (layoutOverrideEnabled) {
-            script = "(function(){var id='second-show-layout-test',s=document.getElementById(id);"
-                    + "if(s)s.remove();s=document.createElement('style');s.id=id;"
-                    + "html.tvm-html,body.tvm-body{display:block!important;visibility:visible!important;opacity:1!important;"
-                    + "position:relative!important;width:100%!important;height:100%!important;min-width:100%!important;"
-                    + "min-height:100%!important;margin:0!important;padding:0!important}"
-                    + "html.tvm-html body.tvm-body{display:block!important;visibility:visible!important;opacity:1!important}"
-                    + "html.tvm-html body.tvm-body #tvm{position:fixed!important;top:0!important;left:0!important;right:auto!important;bottom:auto!important;"
-                    + "width:100vw!important;height:100vh!important;min-width:100vw!important;min-height:100vh!important;"
-                    + "max-width:none!important;max-height:none!important;display:block!important;overflow:auto!important;"
-                    + "transform:none!important;visibility:visible!important;opacity:1!important}';"
-                    + "(document.head||document.documentElement).appendChild(s);return 'FORCED';})()";
+            script = "(function(){"
+                    + "var h=document.documentElement,b=document.body,t=document.getElementById('tvm');"
+                    + "function set(e,k,v){if(e)e.style.setProperty(k,v,'important');}"
+                    + "var roots=[h,b];"
+                    + "for(var i=0;i<roots.length;i++){var e=roots[i];if(!e)continue;"
+                    + "set(e,'display','block');set(e,'visibility','visible');set(e,'opacity','1');"
+                    + "set(e,'position','relative');set(e,'width','100%');set(e,'height','100%');"
+                    + "set(e,'min-width','100%');set(e,'min-height','100%');"
+                    + "set(e,'margin','0');set(e,'padding','0');}"
+                    + "if(t){set(t,'display','block');set(t,'visibility','visible');set(t,'opacity','1');"
+                    + "set(t,'position','fixed');set(t,'top','0');set(t,'left','0');set(t,'right','auto');"
+                    + "set(t,'bottom','auto');set(t,'width','100vw');set(t,'height','100vh');"
+                    + "set(t,'min-width','100vw');set(t,'min-height','100vh');set(t,'max-width','none');"
+                    + "set(t,'max-height','none');set(t,'transform','none');set(t,'overflow','auto');}"
+                    + "function info(e){if(!e)return null;var r=e.getBoundingClientRect(),c=getComputedStyle(e);"
+                    + "return {tag:e.tagName,cls:e.className,display:c.display,visibility:c.visibility,"
+                    + "width:Math.round(r.width),height:Math.round(r.height),inline:e.getAttribute('style')}}"
+                    + "return JSON.stringify({html:info(h),body:info(b),tvm:info(t)});})()";
         } else {
-            script = "(function(){var s=document.getElementById('second-show-layout-test');if(s)s.remove();return 'RESTORED';})()";
+            script = "(function(){"
+                    + "var h=document.documentElement,b=document.body,t=document.getElementById('tvm');"
+                    + "function reset(e){if(e)e.removeAttribute('style');}"
+                    + "reset(h);reset(b);reset(t);"
+                    + "return 'Original inline styles restored; reload page to fully reset site state';})()";
         }
-        webView.evaluateJavascript(script, value -> updateDiagnostics(
-                layoutOverrideEnabled ? "Temporary #tvm full-screen CSS override enabled"
-                                      : "Original website CSS restored"));
+        webView.evaluateJavascript(script, value -> {
+            updateDiagnostics("Layout test " + (layoutOverrideEnabled ? "ON" : "OFF")
+                    + " — JavaScript result: " + String.valueOf(value));
+            webView.postDelayed(this::captureDomDiagnostics, 900L);
+        });
         Toast.makeText(this, layoutOverrideEnabled
                 ? "Layout test ON — check whether the catalogue appears"
-                : "Layout test OFF — original layout restored", Toast.LENGTH_LONG).show();
-        webView.postDelayed(this::captureDomDiagnostics, 800L);
+                : "Layout test OFF — original inline styles restored", Toast.LENGTH_LONG).show();
     }
 
     @Override

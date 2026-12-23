@@ -10,8 +10,8 @@ android {
         applicationId 'com.secondshow.tv'
         minSdk 28
         targetSdk 28
-        versionCode 10
-        versionName '1.0.10-specificity-fix'
+        versionCode 11
+        versionName '1.0.11-inline-layout-fix'
     }
 
     compileOptions {
