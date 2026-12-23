@@ -19,7 +19,7 @@ assert any(
     for category in activity.findall(".//category", ns)
 )
 
-assert re.search(r"minSdk\\s+28", gradle)
+assert re.search(r"minSdk\s+28", gradle)
 assert "versionCode 15" in gradle
 assert "versionName '1.2.0-bingeapi-player-poc'" in gradle
 
