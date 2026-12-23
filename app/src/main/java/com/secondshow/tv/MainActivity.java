@@ -18,6 +18,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.SslErrorHandler;
+import android.net.http.SslError;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -46,10 +48,14 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private WebView webView;
     private LinearLayout loadingPanel;
+    private TextView loadingSubtitle;
+    private ProgressBar loadingProgress;
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean gatewayLookupInProgress = false;
     private boolean initialSiteLoaded = false;
+    private boolean clearGatewayHistoryAfterInitialLoad = false;
+    private boolean loadingError = false;
     private boolean finishing = false;
     private long backDownAt = 0L;
 
@@ -98,6 +104,7 @@ public final class MainActivity extends Activity {
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Opening your TV experience");
+        loadingSubtitle = subtitle;
         subtitle.setTextColor(Color.rgb(190, 192, 202));
         subtitle.setTextSize(16);
         subtitle.setGravity(Gravity.CENTER);
@@ -107,6 +114,7 @@ public final class MainActivity extends Activity {
         loadingPanel.addView(subtitle, subtitleParams);
 
         ProgressBar progress = new ProgressBar(this);
+        loadingProgress = progress;
         LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(44), dp(44));
         progressParams.topMargin = dp(24);
         loadingPanel.addView(progress, progressParams);
@@ -129,7 +137,10 @@ public final class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setDefaultTextEncodingName("UTF-8");
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // Use a normal browser-style UA; some sites behave differently when they detect an embedded WebView.
+        String userAgent = settings.getUserAgentString();
+        if (userAgent != null) settings.setUserAgentString(userAgent.replace("; wv", ""));
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
@@ -149,6 +160,24 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (!initialSiteLoaded && !isGatewayUrl(url)) {
+                    loadingError = false;
+                    loadingSubtitle.setText("Opening your TV experience");
+                    loadingProgress.setVisibility(View.VISIBLE);
+                    loadingPanel.setVisibility(View.VISIBLE);
+                    webView.setVisibility(View.VISIBLE);
+                }
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                if (!isGatewayUrl(url)) finishInitialSiteLoad();
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (gatewayLookupInProgress && isGatewayUrl(url)) {
@@ -156,11 +185,8 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 if (!isGatewayUrl(url)) {
+                    finishInitialSiteLoad();
                     injectScrollbarStyling();
-                    initialSiteLoaded = true;
-                    loadingPanel.setVisibility(View.GONE);
-                    webView.setVisibility(View.VISIBLE);
-                    webView.requestFocus();
                     CookieManager.getInstance().flush();
                 }
             }
@@ -168,9 +194,23 @@ public final class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 super.onReceivedError(view, request, error);
-                if (request.isForMainFrame() && gatewayLookupInProgress) {
-                    openFallbackDomain();
+                if (!request.isForMainFrame()) return;
+                if (gatewayLookupInProgress) openFallbackDomain();
+                else showLoadError("Web error " + error.getErrorCode());
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) {
+                    showLoadError("HTTP " + response.getStatusCode());
                 }
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+                showLoadError("Secure connection error");
             }
         });
 
@@ -211,9 +251,34 @@ public final class MainActivity extends Activity {
 
     private void resolveDomainAndOpenTvMode() {
         gatewayLookupInProgress = true;
+        loadingError = false;
+        loadingSubtitle.setText("Checking the current BingeBang address");
+        loadingProgress.setVisibility(View.VISIBLE);
         webView.setVisibility(View.INVISIBLE);
         loadingPanel.setVisibility(View.VISIBLE);
         webView.loadUrl(GATEWAY_URL);
+    }
+
+    private void finishInitialSiteLoad() {
+        if (initialSiteLoaded) return;
+        initialSiteLoaded = true;
+        loadingError = false;
+        loadingPanel.setVisibility(View.GONE);
+        webView.setVisibility(View.VISIBLE);
+        webView.requestFocus();
+        if (clearGatewayHistoryAfterInitialLoad) {
+            webView.clearHistory();
+            clearGatewayHistoryAfterInitialLoad = false;
+        }
+    }
+
+    private void showLoadError(String detail) {
+        if (initialSiteLoaded) return;
+        loadingError = true;
+        loadingProgress.setVisibility(View.GONE);
+        loadingSubtitle.setText("Unable to open BingeBang (" + detail + "). Press OK to retry.");
+        loadingPanel.setVisibility(View.VISIBLE);
+        webView.setVisibility(View.INVISIBLE);
     }
 
     private void extractCurrentDomainFromGateway() {
@@ -266,9 +331,14 @@ public final class MainActivity extends Activity {
 
     private void openTvMode(String domain) {
         gatewayLookupInProgress = false;
+        clearGatewayHistoryAfterInitialLoad = !initialSiteLoaded;
+        loadingError = false;
+        loadingSubtitle.setText("Opening your TV experience");
+        loadingProgress.setVisibility(View.VISIBLE);
+        loadingPanel.setVisibility(View.VISIBLE);
+        webView.setVisibility(View.INVISIBLE);
         String normalized = domain.endsWith("/") ? domain.substring(0, domain.length() - 1) : domain;
-        // Do not leave the gateway page in browser history; Back at the TV home should not exit TV mode.
-        webView.clearHistory();
+        // Remove the gateway entry only after the TV page is visibly loaded.
         webView.loadUrl(normalized + TV_PATH);
     }
 
@@ -326,6 +396,12 @@ public final class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (loadingError && event.getAction() == KeyEvent.ACTION_UP
+                && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
+                || event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+            resolveDomainAndOpenTvMode();
+            return true;
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) backDownAt = SystemClock.uptimeMillis();
