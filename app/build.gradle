@@ -10,8 +10,8 @@ android {
         applicationId 'com.secondshow.tv'
         minSdk 28
         targetSdk 28
-        versionCode 5
-        versionName '1.0.5-render-key-fix'
+        versionCode 6
+        versionName '1.0.6-render-key-fix
     }
 
     compileOptions {
