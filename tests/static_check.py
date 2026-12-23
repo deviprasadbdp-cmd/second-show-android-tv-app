@@ -20,8 +20,8 @@ assert any(
 )
 
 assert re.search(r"minSdk\s+28", gradle)
-assert "versionCode 15" in gradle
-assert "versionName '1.2.0-bingeapi-player-poc'" in gradle
+assert "versionCode 16" in gradle
+assert "versionName '1.2.1-dpad-focus-test'" in gradle
 
 # Playback integration uses the documented public BingeAPI iframe endpoint.
 assert "https://bingeapi.st/embed/movie/27205" in html
