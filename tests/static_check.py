@@ -18,7 +18,7 @@ assert activity.attrib['{http://schemas.android.com/apk/res/android}screenOrient
 assert any(c.attrib.get('{http://schemas.android.com/apk/res/android}name') == 'android.intent.category.LEANBACK_LAUNCHER'
            for c in activity.findall('.//category', ns))
 
-# Minimum Android version and remote handling checks.
+# Minimum Android version, remote handling and media settings.
 gradle = (root / 'app/build.gradle').read_text()
 assert re.search(r'minSdk\s+28', gradle)
 assert 'LONG_BACK_MS = 750L' in java
@@ -29,9 +29,16 @@ assert 'onShowCustomView' in java and 'onHideCustomView' in java
 assert 'setVerticalScrollBarEnabled(false)' in java
 assert 'setHorizontalScrollBarEnabled(false)' in java
 assert 'setAcceptThirdPartyCookies(webView, true)' in java
+assert 'setMediaPlaybackRequiresUserGesture(false)' in java
+assert 'KEYCODE_MEDIA_PLAY_PAUSE' in java and 'KEYCODE_MEDIA_FAST_FORWARD' in java
+assert 'KEYCODE_MENU' in java and 'showPlaybackSettings()' in java
+assert 'PREF_PREFER_1080P' in java and 'DEFAULT_PREFER_1080P = true' in java
+assert 'Prefer 1080p when available' in java
+assert 'openQuality:function()' in java and '1080p' in java
+assert 'The wrapper does not proxy, transcode, resize, or re-encode' in java
 
 # Reconstruct the JS gateway resolver from Java's concatenated string literals.
-start = java.index('String script = "(function(){"')
+start = java.index('String script = "(function(){')
 end = java.index('})();";', start) + len('})();";')
 chunk = java[start:end]
 literals = re.findall(r'"((?:\\.|[^"\\])*)"', chunk)
@@ -47,4 +54,4 @@ for link_text, href, expected in [
     result = subprocess.run(['node', '-e', js], check=True, text=True, capture_output=True)
     assert result.stdout == expected, (link_text, result.stdout, expected)
 
-print('PASS: manifest, Android TV launcher, Android 9 minimum, long-Back logic, fullscreen hooks, WebView settings, and gateway URL extraction.')
+print('PASS: manifest, Android TV launcher, Android 9 minimum, Back/menu/media keys, playback settings, quality helper, WebView media settings and gateway URL extraction.')
