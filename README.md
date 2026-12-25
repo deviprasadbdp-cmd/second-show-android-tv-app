@@ -5,9 +5,10 @@ Second Show is a zero-registration Android TV app with a native catalogue and lo
 ## Playback
 
 - Second Show embeds the BingeAPI player directly in a WebView. It does not proxy, re-encode, compress, or transcode the video stream.
-- The native playback overlay appears briefly, then D-pad focus is handed to the embedded player so its own controls remain accessible on a TV remote.
-- Use **Quality / Menu** (or the BingeAPI player controls) to open the embedded player's menu for manual quality, subtitle, and server selection.
-- The app's controls remain available by pressing **BACK** while the embedded player has focus.
+- The native playback overlay appears briefly, then D-pad focus is handed to the embedded player.
+- Hold **OK** for about 0.7 seconds to enable pointer mode. Use the four arrows to move the visible cursor and **OK** to click a control inside the embedded BingeAPI player. This is a fallback for menus that do not respond to D-pad navigation.
+- Press **BACK** to leave pointer mode and return to Second Show's playback controls.
+- Use **Quality / Menu** to return to the embedded player, then use pointer mode to click its quality, subtitle, or server menus when needed.
 - Playback position, My List, and Continue Watching are stored locally on this TV. No account or registration is required.
 
 ## Quality preference limitation
