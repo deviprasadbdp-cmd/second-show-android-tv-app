@@ -56,6 +56,8 @@ assert "onShowCustomView" in java and "onHideCustomView" in java
 # TV playback UX: overlay auto-hides, and the native remote can hand focus to the embedded player UI.
 assert "schedulePlayerOverlayHide()" in java
 assert "enterEmbeddedPlayerControls()" in java
+assert "focusEmbeddedPlayer(false)" in java
+assert "Quality / Menu" in java
 assert "window.secondShowFocusPlayer" in player
 assert "tabindex=\"0\"" in player
 assert "setVisibility(View.GONE)" in java
