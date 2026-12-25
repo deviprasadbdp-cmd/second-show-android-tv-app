@@ -58,6 +58,11 @@ assert "schedulePlayerOverlayHide()" in java
 assert "enterEmbeddedPlayerControls()" in java
 assert "focusEmbeddedPlayer(false)" in java
 assert "Quality / Menu" in java
+assert "remotePointerMode" in java
+assert "enableRemotePointerMode()" in java
+assert "MotionEvent.ACTION_DOWN" in java and "MotionEvent.ACTION_UP" in java
+assert 'sendCommand("toggle", null)' in java
+assert "Hold OK for pointer mode" in java
 assert "window.secondShowFocusPlayer" in player
 assert "tabindex=\"0\"" in player
 assert "setVisibility(View.GONE)" in java
