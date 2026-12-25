@@ -4,33 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="color-scheme" content="dark">
-<title>Second Show Playback</title>
+<title>Second Show</title>
 <style>
 html,body{width:100%;height:100%;margin:0;padding:0;overflow:hidden;background:#050609}
 iframe{position:fixed;inset:0;display:block;width:100%;height:100%;border:0;background:#050609}
 </style>
 </head>
 <body>
-<iframe id="bingeapi-player" tabindex="0" src="__PLAYER_URL__"
+<iframe id="bingeapi-player" src="__PLAYER_URL__"
  allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe>
 <script>
 (function(){
  var player=document.getElementById("bingeapi-player");
  window.secondShowPlayerCommand=function(command,value){
-   if(!player||!player.contentWindow)return false;
-   player.contentWindow.postMessage({source:"bingeapi_player_command",command:command,value:value},"*");
-   return true;
+  if(!player||!player.contentWindow)return false;
+  player.contentWindow.postMessage({source:"bingeapi_player_command",command:command,value:value},"*");
+  return true;
  };
  window.addEventListener("message",function(event){
-   if(!event.data||event.data.source!=="bingeapi_player")return;
-   try{
-     if(window.SecondShowBridge&&window.SecondShowBridge.onPlayerEvent){
-       window.SecondShowBridge.onPlayerEvent(String(event.data.event||""),JSON.stringify(event.data.info===undefined?null:event.data.info));
-     }
-   }catch(ignored){}
+  if(!event.data||event.data.source!=="bingeapi_player")return;
+  try{
+   if(window.SecondShowBridge&&window.SecondShowBridge.onPlayerEvent){
+    window.SecondShowBridge.onPlayerEvent(String(event.data.event||""),String(event.data.info===undefined?"":event.data.info));
+   }
+  }catch(ignored){}
  });
- player.addEventListener("load",function(){player.focus();});
- window.addEventListener("load",function(){player.focus();});
 })();
 </script>
 </body>
