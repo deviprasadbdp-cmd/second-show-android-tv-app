@@ -781,7 +781,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseServerOrder() {
-        String[] labels = {"Automatic (recommended)", "4K-capable servers first", "Indian multi-audio first"};
+        String[] labels = {"Automatic (recommended)", "Prefer 4K-capable servers", "Indian multi-audio first"};
         String[] values = {"", "87,84,95", "81,96"};
         int selected = indexOf(values, serverOrder);
         new AlertDialog.Builder(this).setTitle("Server preference")
@@ -807,7 +807,7 @@ public final class MainActivity extends Activity {
     }
 
     private String serverName() {
-        if ("87,84,95".equals(serverOrder)) return "4K first";
+        if ("87,84,95".equals(serverOrder)) return "4K-capable first";
         if ("81,96".equals(serverOrder)) return "Indian multi-audio first";
         return "Automatic";
     }
@@ -917,7 +917,7 @@ public final class MainActivity extends Activity {
             sendCommand(muted ? "mute" : "unmute", null);
         }, 58);
         addPlayerButton(secondRow, "Options", () -> showPlaybackOptions(), 76);
-        addPlayerButton(secondRow, "Player UI", () -> enterEmbeddedPlayerControls(), 88);
+        addPlayerButton(secondRow, "Player Menu", () -> enterEmbeddedPlayerControls(), 96);
         playerTime = text("00:00 / 00:00", 12, MUTED, false);
         secondRow.addView(playerTime, new LinearLayout.LayoutParams(0, -1, 1f));
 
@@ -991,12 +991,14 @@ public final class MainActivity extends Activity {
         String[] values = {
                 "Subtitle language: " + subtitleName(),
                 "Server preference: " + serverName(),
+                "Open BingeAPI player menu",
                 "Retry this title"
         };
         new AlertDialog.Builder(this).setTitle("Playback options")
                 .setItems(values, (dialog, which) -> {
                     if (which == 0) chooseSubtitle();
                     else if (which == 1) chooseServerOrder();
+                    else if (which == 2) enterEmbeddedPlayerControls();
                     else retryCurrentTitle();
                 }).setNegativeButton("Close", null).show();
     }
@@ -1038,6 +1040,7 @@ public final class MainActivity extends Activity {
             if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Paused");
         } else if ("ended".equals(event)) {
             playing = false;
+            showPlayerOverlay(false);
             removeProgress(playerId, playerSeason, playerEpisode);
             if (playPauseButton != null) playPauseButton.setText("Play");
             if (playerStatus != null) playerStatus.setText("Playback finished");
@@ -1051,8 +1054,10 @@ public final class MainActivity extends Activity {
             updatePlayerTime();
             maybeRestorePosition();
         } else if ("buffering".equals(event)) {
-            if ("true".equalsIgnoreCase(clean(info)) && playerStatus != null)
-                playerStatus.setText(playerTitle + "  ·  Buffering…");
+            if ("true".equalsIgnoreCase(clean(info))) {
+                showPlayerOverlay(false);
+                if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Buffering…");
+            }
         } else if ("serverchange".equals(event) && playerStatus != null) {
             playerStatus.setText(playerTitle + "  ·  " + clean(info));
         }
