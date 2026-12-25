@@ -90,6 +90,8 @@ public final class MainActivity extends Activity {
     private double duration;
     private double volume = 0.8;
     private double pendingSeek = -1;
+    private int currentSeason = 1;
+    private int currentEpisode = 1;
     private long backDownAt;
 
     @Override protected void onCreate(Bundle state) {
@@ -734,6 +736,9 @@ public final class MainActivity extends Activity {
 
     private void launchPlayer(MediaItem item, int season, int episode, double resumeAt) {
         selectedItem = item;
+        currentSeason = season;
+        currentEpisode = episode;
+        prefs.edit().putInt("current_season", season).putInt("current_episode", episode).apply();
         screen = "player";
         playhead = 0;
         duration = 0;
@@ -778,11 +783,13 @@ public final class MainActivity extends Activity {
         playerControl(controls, "−10s", () -> seek(-10), 76);
         playButton = playerControl(controls, "Play", () -> sendCommand(playing ? "pause" : "play", null), 90);
         playerControl(controls, "+10s", () -> seek(10), 76);
+        playerControl(controls, "Vol−", () -> changeVolume(-0.1), 68);
+        playerControl(controls, "Vol+", () -> changeVolume(0.1), 68);
         playerControl(controls, "Mute", () -> {
             muted = !muted;
             sendCommand(muted ? "mute" : "unmute", null);
-        }, 76);
-        playerControl(controls, "Options", () -> showPlaybackOptions(), 90);
+        }, 68);
+        playerControl(controls, "Options", () -> showPlaybackOptions(), 86);
         timeView = text("00:00 / 00:00", 12, MUTED, false);
         controls.addView(timeView, new LinearLayout.LayoutParams(0, -1, 1));
         playerTitleView = text(item.title + "  ·  Loading…", 14, WHITE, true);
@@ -846,26 +853,26 @@ public final class MainActivity extends Activity {
 
     private void showPlaybackOptions() {
         String[] choices = {"Subtitle language: " + subtitleName(),
-                "Server priority: " + serverName(), "Playback settings"};
+                "Server priority: " + serverName()};
         new AlertDialog.Builder(this).setTitle("Playback options").setItems(choices, (dialog, which) -> {
             if (which == 0) chooseSubtitle();
-            else if (which == 1) chooseServers();
-            else renderSettings();
+            else chooseServers();
         }).setNegativeButton("Close", null).show();
+    }
+
+    private void changeVolume(double delta) {
+        if (!playerReady) { toast("Player is still loading."); return; }
+        volume = Math.max(0, Math.min(1, volume + delta));
+        muted = volume == 0;
+        sendCommand("volume", volume);
+        if (muted) sendCommand("mute", null); else sendCommand("unmute", null);
+        toast("Volume " + Math.round(volume * 100) + "%");
     }
 
     private void restartPlayerWithPreferences() {
         if (selectedItem == null) return;
-        int season = 1;
-        int episode = 1;
         double resume = playhead;
-        // Preserve the selected TV episode by reading the active player URL context.
-        String itemType = selectedItem.type;
-        if ("tv".equals(itemType)) {
-            season = prefs.getInt("current_season", 1);
-            episode = prefs.getInt("current_episode", 1);
-        }
-        launchPlayer(selectedItem, season, episode, resume);
+        launchPlayer(selectedItem, currentSeason, currentEpisode, resume);
     }
 
     private void closePlayer() {
