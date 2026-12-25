@@ -1,10 +1,20 @@
 package com.secondshow.tv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -12,308 +22,1050 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import android.util.LruCache;
 
 /**
- * Second Show player proof of concept.
- *
- * This build tests the official BingeAPI embed in Android WebView only.
- * It intentionally does not load or scrape BingeBang's catalogue pages.
+ * Second Show native Android TV catalogue. TMDB supplies catalogue metadata;
+ * BingeAPI's documented iframe embed supplies playback.
  */
 public final class MainActivity extends Activity {
+    private static final String PREFS = "second_show_settings";
     private static final long LONG_BACK_MS = 750L;
-    private static final String PLAYER_BASE_URL = "https://secondshow.app/";
+    private static final int BG = Color.rgb(7, 9, 14);
+    private static final int PANEL = Color.rgb(18, 22, 31);
+    private static final int PANEL_HI = Color.rgb(37, 47, 64);
+    private static final int GOLD = Color.rgb(232, 190, 104);
+    private static final int WHITE = Color.rgb(245, 246, 249);
+    private static final int MUTED = Color.rgb(160, 170, 185);
+    private static final String AUTH_CALLBACK = "secondshow://tmdb-auth";
 
+    private final ExecutorService io = Executors.newFixedThreadPool(4);
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final LruCache<String, Bitmap> images = new LruCache<>(24 * 1024 * 1024);
+
+    private SharedPreferences prefs;
+    private String tmdbToken = "";
+    private String tmdbSession = "";
+    private String tmdbAccountId = "";
+    private String screen = "home";
+    private String returnScreen = "home";
+    private MediaItem selectedItem;
     private FrameLayout root;
-    private WebView webView;
-    private LinearLayout loadingPanel;
-    private TextView loadingSubtitle;
-    private ProgressBar loadingProgress;
-    private View customVideoView;
-    private WebChromeClient.CustomViewCallback customViewCallback;
-    private long backDownAt = 0L;
-    private boolean finishing = false;
+    private LinearLayout content;
+    private ScrollView contentScroll;
+    private WebView playerView;
+    private TextView playButton;
+    private TextView timeView;
+    private TextView playerTitleView;
+    private boolean playerReady;
+    private boolean playing;
+    private boolean muted;
+    private double playhead;
+    private double duration;
+    private double volume = 0.8;
+    private double pendingSeek = -1;
+    private long backDownAt;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        tmdbToken = prefs.getString("tmdb_token", "");
+        tmdbSession = prefs.getString("tmdb_session", "");
+        tmdbAccountId = prefs.getString("tmdb_account", "");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        applyImmersiveMode();
-        buildLayout();
-        configureWebView();
-        loadPlayerPage();
+        immersive();
+        if (!handleAuthCallback(getIntent())) renderHome();
     }
 
-    private void buildLayout() {
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthCallback(intent);
+    }
+
+    private boolean handleAuthCallback(Intent intent) {
+        Uri uri = intent == null ? null : intent.getData();
+        if (uri == null || !"secondshow".equals(uri.getScheme())
+                || !"tmdb-auth".equals(uri.getHost())) return false;
+        String requestToken = prefs.getString("pending_tmdb_request", "");
+        if (requestToken.isEmpty() || "false".equalsIgnoreCase(uri.getQueryParameter("approved"))) {
+            toast("TMDB account approval was not completed.");
+            renderSettings();
+            return true;
+        }
+        io.execute(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("request_token", requestToken);
+                JSONObject result = TmdbApi.post("/authentication/session/new", tmdbToken, body);
+                String session = result.optString("session_id", "");
+                if (session.isEmpty()) throw new IllegalStateException("TMDB did not return a session ID.");
+                JSONObject account = TmdbApi.get("/account?session_id=" + enc(session), tmdbToken);
+                String accountId = account.optString("id", "");
+                if (accountId.isEmpty()) throw new IllegalStateException("TMDB did not return an account ID.");
+                prefs.edit().putString("tmdb_session", session).putString("tmdb_account", accountId)
+                        .remove("pending_tmdb_request").apply();
+                tmdbSession = session;
+                tmdbAccountId = accountId;
+                runOnUiThread(() -> { toast("TMDB account connected."); renderSettings(); });
+            } catch (Exception error) {
+                runOnUiThread(() -> { toast("TMDB sign-in failed: " + shortError(error)); renderSettings(); });
+            }
+        });
+        return true;
+    }
+
+    private boolean hasToken() { return tmdbToken != null && !tmdbToken.trim().isEmpty(); }
+
+    private void renderHome() {
+        browseShell("home", "Home", "Discover something worth watching");
+        if (!hasToken()) { setupPanel(); return; }
+        addRow("Trending Movies", "/trending/movie/week?language=en-US", "movie");
+        addRow("Trending Series", "/trending/tv/week?language=en-US", "tv");
+        addRow("Popular Movies", "/movie/popular?language=en-US&page=1", "movie");
+        addRow("Popular Series", "/tv/popular?language=en-US&page=1", "tv");
+    }
+
+    private void renderMovies() {
+        browseShell("movies", "Movies", "Films for every mood");
+        if (!hasToken()) { setupPanel(); return; }
+        addRow("Now Playing", "/movie/now_playing?language=en-US&page=1", "movie");
+        addRow("Trending This Week", "/trending/movie/week?language=en-US", "movie");
+        addRow("Popular Movies", "/movie/popular?language=en-US&page=1", "movie");
+        addRow("Top Rated", "/movie/top_rated?language=en-US&page=1", "movie");
+        addRow("Upcoming", "/movie/upcoming?language=en-US&page=1", "movie");
+    }
+
+    private void renderSeries() {
+        browseShell("series", "Series", "Explore television");
+        if (!hasToken()) { setupPanel(); return; }
+        addRow("Airing Today", "/tv/airing_today?language=en-US&page=1", "tv");
+        addRow("On The Air", "/tv/on_the_air?language=en-US&page=1", "tv");
+        addRow("Trending This Week", "/trending/tv/week?language=en-US", "tv");
+        addRow("Popular Series", "/tv/popular?language=en-US&page=1", "tv");
+        addRow("Top Rated", "/tv/top_rated?language=en-US&page=1", "tv");
+    }
+
+    private void browseShell(String destination, String heading, String subtitle) {
+        screen = destination;
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.rgb(5, 6, 9));
+        root.setBackgroundColor(BG);
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.BLACK);
-        webView.setFocusable(true);
-        webView.setFocusableInTouchMode(true);
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(webView);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        nav.setPadding(dp(16), dp(24), dp(12), dp(20));
+        nav.setBackgroundColor(Color.rgb(10, 13, 20));
+        shell.addView(nav, new LinearLayout.LayoutParams(dp(174), -1));
 
-        loadingPanel = new LinearLayout(this);
-        loadingPanel.setOrientation(LinearLayout.VERTICAL);
-        loadingPanel.setGravity(Gravity.CENTER);
-        loadingPanel.setBackgroundColor(Color.rgb(5, 6, 9));
-        loadingPanel.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView logo = text("SECOND\nSHOW", 24, GOLD, true);
+        logo.setGravity(Gravity.CENTER_VERTICAL);
+        logo.setPadding(dp(10), 0, 0, dp(26));
+        nav.addView(logo, new LinearLayout.LayoutParams(-1, dp(92)));
+        addNav(nav, "⌂   Home", "home", destination.equals("home"));
+        addNav(nav, "▣   Movies", "movies", destination.equals("movies"));
+        addNav(nav, "▤   Series", "series", destination.equals("series"));
+        addNav(nav, "⌕   Search", "search", destination.equals("search"));
+        addNav(nav, "♡   My List", "list", destination.equals("list"));
+        addNav(nav, "⚙   Settings", "settings", destination.equals("settings"));
+        addNav(nav, "ⓘ   About", "about", destination.equals("about"));
 
-        TextView brand = new TextView(this);
-        brand.setText("SECOND SHOW");
-        brand.setTextColor(Color.rgb(230, 184, 92));
-        brand.setTextSize(30);
-        brand.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        brand.setLetterSpacing(0.12f);
-        brand.setGravity(Gravity.CENTER);
-        loadingPanel.addView(brand);
-
-        loadingSubtitle = new TextView(this);
-        loadingSubtitle.setText("Opening the BingeAPI player test");
-        loadingSubtitle.setTextColor(Color.rgb(190, 192, 202));
-        loadingSubtitle.setTextSize(16);
-        loadingSubtitle.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subtitleParams.topMargin = dp(12);
-        loadingPanel.addView(loadingSubtitle, subtitleParams);
-
-        loadingProgress = new ProgressBar(this);
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(44), dp(44));
-        progressParams.topMargin = dp(24);
-        loadingPanel.addView(loadingProgress, progressParams);
-
-        root.addView(loadingPanel);
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setPadding(dp(26), dp(18), dp(22), dp(12));
+        shell.addView(right, new LinearLayout.LayoutParams(0, -1, 1));
+        right.addView(text(heading, 30, WHITE, true), new LinearLayout.LayoutParams(-1, dp(44)));
+        right.addView(text(subtitle, 14, MUTED, false), new LinearLayout.LayoutParams(-1, dp(26)));
+        contentScroll = new ScrollView(this);
+        contentScroll.setFillViewport(true);
+        contentScroll.setVerticalScrollBarEnabled(false);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, dp(8), 0, dp(24));
+        contentScroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        right.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
     }
 
-    private void configureWebView() {
-        WebSettings settings = webView.getSettings();
+    private void addNav(LinearLayout nav, String title, String destination, boolean selected) {
+        TextView view = action(title, 16);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setPadding(dp(12), 0, dp(6), 0);
+        view.setBackground(round(selected ? PANEL_HI : Color.TRANSPARENT, 10));
+        view.setTextColor(selected ? GOLD : WHITE);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(50));
+        p.bottomMargin = dp(5);
+        nav.addView(view, p);
+        view.setOnClickListener(v -> navigate(destination));
+    }
+
+    private void navigate(String destination) {
+        switch (destination) {
+            case "home": renderHome(); break;
+            case "movies": renderMovies(); break;
+            case "series": renderSeries(); break;
+            case "search": renderSearch(); break;
+            case "list": renderMyList(); break;
+            case "settings": renderSettings(); break;
+            case "about": renderAbout(); break;
+        }
+    }
+
+    private void setupPanel() {
+        LinearLayout panel = panel();
+        panel.addView(text("Connect your catalogue", 24, WHITE, true));
+        panel.addView(text("Second Show uses TMDB for movie and series information. Add your TMDB API Read Access Token in Settings to load titles, search and posters.", 16, MUTED, false));
+        TextView button = action("Open Settings", 17);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(220), dp(52));
+        p.topMargin = dp(16);
+        panel.addView(button, p);
+        button.setOnClickListener(v -> renderSettings());
+        content.addView(panel);
+        content.addView(text("Your BingeAPI player is ready. Connect TMDB to browse the catalogue.", 15, MUTED, false));
+    }
+
+    private void addRow(String title, String path, String mediaType) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setPadding(0, dp(12), 0, dp(16));
+        section.addView(text(title, 20, WHITE, true), new LinearLayout.LayoutParams(-1, dp(34)));
+        TextView loading = text("Loading titles…", 14, MUTED, false);
+        section.addView(loading, new LinearLayout.LayoutParams(-1, dp(34)));
+        content.addView(section);
+        io.execute(() -> {
+            try {
+                JSONObject result = TmdbApi.get(path, tmdbToken);
+                JSONArray list = result.optJSONArray("results");
+                runOnUiThread(() -> {
+                    section.removeView(loading);
+                    fillCards(section, list, mediaType);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> loading.setText("Could not load: " + shortError(error)));
+            }
+        });
+    }
+
+    private void fillCards(LinearLayout section, JSONArray list, String fallbackType) {
+        if (list == null || list.length() == 0) {
+            section.addView(text("No titles found.", 14, MUTED, false));
+            return;
+        }
+        HorizontalScrollView horizontal = new HorizontalScrollView(this);
+        horizontal.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        horizontal.addView(row);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject json = list.optJSONObject(i);
+            if (json == null) continue;
+            String type = json.optString("media_type", fallbackType);
+            if (!"tv".equals(type) && !"movie".equals(type)) type = fallbackType;
+            MediaItem item = MediaItem.fromJson(json, type);
+            if (item.id > 0) row.addView(mediaCard(item));
+        }
+        section.addView(horizontal, new LinearLayout.LayoutParams(-1, dp(244)));
+    }
+
+    private View mediaCard(MediaItem item) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
+        card.setPadding(dp(5), dp(5), dp(5), dp(7));
+        card.setBackground(round(PANEL, 10));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(150), dp(232));
+        p.rightMargin = dp(12);
+        card.setLayoutParams(p);
+
+        ImageView poster = new ImageView(this);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setBackground(round(PANEL_HI, 8));
+        card.addView(poster, new LinearLayout.LayoutParams(-1, dp(178)));
+        loadImage(item.posterUrl(), poster);
+
+        TextView title = text(item.title, 13, WHITE, true);
+        title.setMaxLines(2);
+        title.setPadding(dp(2), dp(6), dp(2), 0);
+        card.addView(title, new LinearLayout.LayoutParams(-1, 0, 1));
+        card.setOnFocusChangeListener((v, focus) -> {
+            v.setBackground(round(focus ? PANEL_HI : PANEL, 10));
+            title.setTextColor(focus ? GOLD : WHITE);
+            v.setScaleX(focus ? 1.04f : 1f);
+            v.setScaleY(focus ? 1.04f : 1f);
+        });
+        card.setOnClickListener(v -> openDetails(item));
+        return card;
+    }
+
+    private void loadImage(String url, ImageView image) {
+        if (url == null || url.isEmpty()) return;
+        image.setTag(url);
+        Bitmap cached = images.get(url);
+        if (cached != null) { image.setImageBitmap(cached); return; }
+        io.execute(() -> {
+            try {
+                byte[] bytes = TmdbApi.download(url);
+                Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bitmap != null) {
+                    images.put(url, bitmap);
+                    runOnUiThread(() -> { if (url.equals(image.getTag())) image.setImageBitmap(bitmap); });
+                }
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private void renderSearch() {
+        browseShell("search", "Search", "Search for a film or series");
+        if (!hasToken()) { setupPanel(); return; }
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextColor(WHITE);
+        input.setHintTextColor(MUTED);
+        input.setHint("Enter a title");
+        input.setTextSize(17);
+        input.setPadding(dp(14), 0, dp(14), 0);
+        input.setBackground(round(PANEL, 10));
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.addView(input, new LinearLayout.LayoutParams(0, dp(54), 1));
+        TextView search = action("Search", 16);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(130), dp(54));
+        sp.leftMargin = dp(10);
+        line.addView(search, sp);
+        content.addView(line);
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        content.addView(results);
+        Runnable doSearch = () -> {
+            String query = input.getText().toString().trim();
+            if (query.isEmpty()) return;
+            results.removeAllViews();
+            results.addView(text("Searching…", 14, MUTED, false));
+            io.execute(() -> {
+                try {
+                    JSONObject json = TmdbApi.get("/search/multi?query=" + enc(query)
+                            + "&include_adult=false&language=en-US&page=1", tmdbToken);
+                    JSONArray values = json.optJSONArray("results");
+                    runOnUiThread(() -> { results.removeAllViews(); fillCards(results, values, "movie"); });
+                } catch (Exception e) {
+                    runOnUiThread(() -> { results.removeAllViews(); results.addView(text(shortError(e), 14, MUTED, false)); });
+                }
+            });
+        };
+        search.setOnClickListener(v -> doSearch.run());
+        input.setOnEditorActionListener((v, actionId, event) -> { doSearch.run(); return true; });
+    }
+
+    private void openDetails(MediaItem item) {
+        returnScreen = screen.equals("details") ? returnScreen : screen;
+        selectedItem = item;
+        renderDetails(item);
+    }
+
+    private void renderDetails(MediaItem item) {
+        browseShell("details", item.title, "tv".equals(item.type) ? "Series" : "Movie");
+        LinearLayout box = panel();
+        content.addView(box);
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(hero);
+        ImageView poster = new ImageView(this);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setBackground(round(PANEL_HI, 10));
+        hero.addView(poster, new LinearLayout.LayoutParams(dp(188), dp(280)));
+        loadImage(item.posterUrl(), poster);
+
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(22), dp(4), dp(10), dp(4));
+        hero.addView(copy, new LinearLayout.LayoutParams(0, -1, 1));
+        copy.addView(text(item.title, 27, WHITE, true));
+        String date = item.releaseDate.isEmpty() ? "Release date unavailable" : item.releaseDate;
+        copy.addView(text(date + "     ★ " + String.format(Locale.US, "%.1f", item.rating), 15, GOLD, true));
+        TextView overview = text(item.overview.isEmpty() ? "No overview available." : item.overview, 15, MUTED, false);
+        overview.setPadding(0, dp(12), 0, dp(16));
+        copy.addView(overview);
+        TextView save = action(isInList(item) ? "✓  In My List" : "+  Add to My List", 15);
+        copy.addView(save, new LinearLayout.LayoutParams(dp(218), dp(48)));
+        save.setOnClickListener(v -> {
+            toggleList(item);
+            save.setText(isInList(item) ? "✓  In My List" : "+  Add to My List");
+        });
+        TextView play = action("▶  Play", 16);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(218), dp(50));
+        pp.topMargin = dp(9);
+        copy.addView(play, pp);
+        play.setOnClickListener(v -> {
+            if ("movie".equals(item.type)) launchPlayer(item, 1, 1, 0);
+            else loadSeasons(item);
+        });
+        if ("tv".equals(item.type)) {
+            TextView heading = text("Choose a season and episode", 19, WHITE, true);
+            heading.setPadding(0, dp(15), 0, dp(8));
+            content.addView(heading);
+            loadSeasons(item);
+        }
+    }
+
+    private void loadSeasons(MediaItem item) {
+        io.execute(() -> {
+            try {
+                JSONObject data = TmdbApi.get("/tv/" + item.id + "?language=en-US", tmdbToken);
+                JSONArray seasons = data.optJSONArray("seasons");
+                runOnUiThread(() -> {
+                    if (!"details".equals(screen)) return;
+                    TextView heading = text("Seasons", 18, WHITE, true);
+                    content.addView(heading);
+                    if (seasons == null) return;
+                    LinearLayout row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    content.addView(row);
+                    for (int i = 0; i < seasons.length(); i++) {
+                        JSONObject season = seasons.optJSONObject(i);
+                        if (season == null) continue;
+                        int number = season.optInt("season_number");
+                        if (number <= 0) continue;
+                        TextView button = action("Season " + number, 14);
+                        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(125), dp(44));
+                        p.rightMargin = dp(8);
+                        row.addView(button, p);
+                        button.setOnClickListener(v -> loadEpisodes(item, number));
+                    }
+                    loadEpisodes(item, 1);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not load seasons: " + shortError(e)));
+            }
+        });
+    }
+
+    private void loadEpisodes(MediaItem item, int season) {
+        io.execute(() -> {
+            try {
+                JSONObject data = TmdbApi.get("/tv/" + item.id + "/season/" + season + "?language=en-US", tmdbToken);
+                JSONArray episodes = data.optJSONArray("episodes");
+                runOnUiThread(() -> {
+                    if (!"details".equals(screen)) return;
+                    TextView heading = text("Season " + season, 18, WHITE, true);
+                    content.addView(heading);
+                    if (episodes == null) return;
+                    for (int i = 0; i < episodes.length(); i++) {
+                        JSONObject episode = episodes.optJSONObject(i);
+                        if (episode == null) continue;
+                        int number = episode.optInt("episode_number");
+                        String name = episode.optString("name", "Episode " + number);
+                        TextView button = action(String.format(Locale.US, "%02d   %s", number, name), 14);
+                        button.setGravity(Gravity.CENTER_VERTICAL);
+                        button.setPadding(dp(14), 0, dp(10), 0);
+                        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(48));
+                        p.bottomMargin = dp(5);
+                        content.addView(button, p);
+                        button.setOnClickListener(v -> launchPlayer(item, season, number, 0));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not load episodes: " + shortError(e)));
+            }
+        });
+    }
+
+    private void renderMyList() {
+        browseShell("list", "My List", tmdbSession.isEmpty()
+                ? "Saved on this device · connect TMDB for account sync"
+                : "TMDB account watchlist · synced across devices");
+        if (!hasToken()) { setupPanel(); return; }
+        ArrayList<MediaItem> local = loadLocalList();
+        if (!local.isEmpty()) {
+            content.addView(text("Saved on this device", 19, WHITE, true));
+            fillCards(content, toJson(local), "movie");
+        }
+        if (!tmdbSession.isEmpty() && !tmdbAccountId.isEmpty()) {
+            addRow("TMDB Movie Watchlist", "/account/" + tmdbAccountId
+                    + "/watchlist/movies?language=en-US&page=1&session_id=" + enc(tmdbSession), "movie");
+            addRow("TMDB Series Watchlist", "/account/" + tmdbAccountId
+                    + "/watchlist/tv?language=en-US&page=1&session_id=" + enc(tmdbSession), "tv");
+        } else {
+            LinearLayout box = panel();
+            box.addView(text("Sync your list across devices", 20, WHITE, true));
+            box.addView(text("Connect a TMDB account in Settings to sync this app's watchlist. This is separate from BingeBang and does not sync video resume positions.", 15, MUTED, false));
+            TextView connect = action("Open account settings", 16);
+            box.addView(connect, new LinearLayout.LayoutParams(dp(240), dp(50)));
+            connect.setOnClickListener(v -> renderSettings());
+            content.addView(box);
+        }
+    }
+
+    private void toggleList(MediaItem item) {
+        ArrayList<MediaItem> list = loadLocalList();
+        boolean exists = false;
+        for (MediaItem value : list) if (value.key().equals(item.key())) exists = true;
+        if (exists) {
+            Iterator<MediaItem> iterator = list.iterator();
+            while (iterator.hasNext()) if (iterator.next().key().equals(item.key())) iterator.remove();
+        } else list.add(item);
+        prefs.edit().putString("local_watchlist", toJson(list).toString()).apply();
+
+        if (!tmdbSession.isEmpty() && !tmdbAccountId.isEmpty()) {
+            boolean add = !exists;
+            io.execute(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("media_type", item.type);
+                    body.put("media_id", item.id);
+                    body.put("watchlist", add);
+                    TmdbApi.post("/account/" + tmdbAccountId + "/watchlist?session_id="
+                            + enc(tmdbSession), tmdbToken, body);
+                    runOnUiThread(() -> toast(add ? "Added to TMDB watchlist." : "Removed from TMDB watchlist."));
+                } catch (Exception error) {
+                    runOnUiThread(() -> toast("Saved locally; TMDB sync failed: " + shortError(error)));
+                }
+            });
+        } else toast(exists ? "Removed from this TV." : "Saved on this TV. Connect TMDB to sync.");
+    }
+
+    private boolean isInList(MediaItem item) {
+        for (MediaItem saved : loadLocalList()) if (saved.key().equals(item.key())) return true;
+        return false;
+    }
+
+    private ArrayList<MediaItem> loadLocalList() {
+        ArrayList<MediaItem> list = new ArrayList<>();
+        try {
+            JSONArray data = new JSONArray(prefs.getString("local_watchlist", "[]"));
+            for (int i = 0; i < data.length(); i++) {
+                JSONObject obj = data.optJSONObject(i);
+                if (obj != null) list.add(MediaItem.fromJson(obj, obj.optString("media_type", "movie")));
+            }
+        } catch (JSONException ignored) { }
+        return list;
+    }
+
+    private JSONArray toJson(ArrayList<MediaItem> list) {
+        JSONArray array = new JSONArray();
+        for (MediaItem item : list) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("id", item.id); o.put("media_type", item.type);
+                o.put("title", item.title); o.put("name", item.title);
+                o.put("overview", item.overview); o.put("poster_path", item.posterPath);
+                o.put("backdrop_path", item.backdropPath); o.put("release_date", item.releaseDate);
+                o.put("first_air_date", item.releaseDate); o.put("vote_average", item.rating);
+                array.put(o);
+            } catch (JSONException ignored) { }
+        }
+        return array;
+    }
+
+    private void renderSettings() {
+        browseShell("settings", "Settings", "Catalogue account and playback defaults");
+        LinearLayout api = panel();
+        api.addView(text("TMDB catalogue access", 21, WHITE, true));
+        api.addView(text("Paste your TMDB API Read Access Token. It is stored only on this TV and used for catalogue requests.", 14, MUTED, false));
+        EditText entry = new EditText(this);
+        entry.setSingleLine(true);
+        entry.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        entry.setTextColor(WHITE); entry.setHintTextColor(MUTED);
+        entry.setHint("TMDB API Read Access Token"); entry.setText(tmdbToken);
+        entry.setPadding(dp(12), 0, dp(12), 0);
+        entry.setBackground(round(PANEL_HI, 8));
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, dp(52));
+        ep.topMargin = dp(12);
+        api.addView(entry, ep);
+        TextView save = action("Save token", 15);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(180), dp(48));
+        bp.topMargin = dp(10);
+        api.addView(save, bp);
+        save.setOnClickListener(v -> {
+            tmdbToken = entry.getText().toString().trim();
+            prefs.edit().putString("tmdb_token", tmdbToken).apply();
+            toast("TMDB token saved on this TV.");
+            renderSettings();
+        });
+        TextView test = action("Test connection", 15);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(200), dp(46));
+        tp.topMargin = dp(8);
+        api.addView(test, tp);
+        test.setOnClickListener(v -> {
+            tmdbToken = entry.getText().toString().trim();
+            prefs.edit().putString("tmdb_token", tmdbToken).apply();
+            io.execute(() -> {
+                try { TmdbApi.get("/trending/movie/day?language=en-US", tmdbToken); runOnUiThread(() -> toast("TMDB connection successful.")); }
+                catch (Exception e) { runOnUiThread(() -> toast("TMDB connection failed: " + shortError(e))); }
+            });
+        });
+        TextView apiSite = action("Open TMDB API settings", 15);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(250), dp(46));
+        ap.topMargin = dp(8);
+        api.addView(apiSite, ap);
+        apiSite.setOnClickListener(v -> openExternal("https://www.themoviedb.org/settings/api"));
+        content.addView(api);
+
+        LinearLayout account = panel();
+        account.addView(text("TMDB watchlist sync", 21, WHITE, true));
+        if (tmdbSession.isEmpty()) {
+            account.addView(text("Connect your TMDB user account to sync this app's My List between devices. This is not BingeBang account integration.", 14, MUTED, false));
+            TextView signIn = action("Connect TMDB account", 15);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(240), dp(48));
+            sp.topMargin = dp(10);
+            account.addView(signIn, sp);
+            signIn.setOnClickListener(v -> startTmdbApproval());
+        } else {
+            account.addView(text("Connected to TMDB account " + tmdbAccountId + ". The TMDB movie and TV watchlists can sync across devices.", 14, MUTED, false));
+            TextView disconnect = action("Disconnect TMDB account", 15);
+            LinearLayout.LayoutParams dpv = new LinearLayout.LayoutParams(dp(240), dp(48));
+            dpv.topMargin = dp(10);
+            account.addView(disconnect, dpv);
+            disconnect.setOnClickListener(v -> {
+                prefs.edit().remove("tmdb_session").remove("tmdb_account").apply();
+                tmdbSession = ""; tmdbAccountId = ""; renderSettings();
+            });
+        }
+        content.addView(account);
+
+        LinearLayout playback = panel();
+        playback.addView(text("Playback defaults", 21, WHITE, true));
+        playback.addView(text("These preferences are passed to the BingeAPI embed when playback starts or restarts.", 14, MUTED, false));
+        TextView sub = action("Subtitle language: " + subtitleName(), 15);
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(dp(300), dp(46));
+        p1.topMargin = dp(10); playback.addView(sub, p1);
+        sub.setOnClickListener(v -> chooseSubtitle());
+        TextView server = action("Server order: " + serverName(), 15);
+        LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(dp(300), dp(46));
+        p2.topMargin = dp(8); playback.addView(server, p2);
+        server.setOnClickListener(v -> chooseServers());
+        content.addView(playback);
+
+        content.addView(text("Catalogue data and images are provided by TMDB. Second Show is not endorsed or certified by TMDB. Video playback is provided separately by BingeAPI.", 13, MUTED, false));
+    }
+
+    private void startTmdbApproval() {
+        if (!hasToken()) { toast("Save your TMDB API Read Access Token first."); return; }
+        io.execute(() -> {
+            try {
+                JSONObject data = TmdbApi.get("/authentication/token/new", tmdbToken);
+                String request = data.optString("request_token", "");
+                if (request.isEmpty()) throw new IllegalStateException("No request token returned.");
+                prefs.edit().putString("pending_tmdb_request", request).apply();
+                String url = "https://www.themoviedb.org/authenticate/" + request
+                        + "?redirect_to=" + enc(AUTH_CALLBACK);
+                runOnUiThread(() -> openExternal(url));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not start TMDB sign-in: " + shortError(e)));
+            }
+        });
+    }
+
+    private void chooseSubtitle() {
+        String[] labels = {"Off", "English", "Hindi", "Japanese"};
+        String[] codes = {"", "eng", "hin", "jpn"};
+        String value = prefs.getString("subtitle_language", "");
+        int selected = "eng".equals(value) ? 1 : ("hin".equals(value) ? 2 : ("jpn".equals(value) ? 3 : 0));
+        new AlertDialog.Builder(this).setTitle("Default subtitles")
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    prefs.edit().putString("subtitle_language", codes[which]).apply();
+                    dialog.dismiss();
+                    if ("player".equals(screen)) restartPlayerWithPreferences();
+                    else renderSettings();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void chooseServers() {
+        String[] labels = {"BingeAPI default", "4K servers first (87, 80)", "Indian multi-audio first (81)"};
+        String[] values = {"", "87,80", "81"};
+        String current = prefs.getString("server_priority", "");
+        int selected = "87,80".equals(current) ? 1 : ("81".equals(current) ? 2 : 0);
+        new AlertDialog.Builder(this).setTitle("Server priority")
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    prefs.edit().putString("server_priority", values[which]).apply();
+                    dialog.dismiss();
+                    if ("player".equals(screen)) restartPlayerWithPreferences();
+                    else renderSettings();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private String subtitleName() {
+        String s = prefs.getString("subtitle_language", "");
+        return "eng".equals(s) ? "English" : ("hin".equals(s) ? "Hindi" : ("jpn".equals(s) ? "Japanese" : "Off"));
+    }
+
+    private String serverName() {
+        String s = prefs.getString("server_priority", "");
+        return "87,80".equals(s) ? "4K first" : ("81".equals(s) ? "Indian audio first" : "BingeAPI default");
+    }
+
+    private void renderAbout() {
+        browseShell("about", "About", "Second Show services and credits");
+        LinearLayout box = panel();
+        box.addView(text("SECOND SHOW", 28, GOLD, true));
+        box.addView(text("Native Android TV browsing with BingeAPI-powered playback.", 16, WHITE, false));
+        box.addView(text("TMDB provides catalogue metadata and images. This product uses the TMDB API but is not endorsed or certified by TMDB.", 14, MUTED, false));
+        box.addView(text("BingeAPI provides video playback through its official iframe integration. BingeBang account watchlists and playback history are not exposed through a documented BingeAPI account API.", 14, MUTED, false));
+        content.addView(box);
+    }
+
+    private void launchPlayer(MediaItem item, int season, int episode, double resumeAt) {
+        selectedItem = item;
+        screen = "player";
+        playhead = 0;
+        duration = 0;
+        pendingSeek = resumeAt > 0 ? resumeAt : -1;
+        playing = false;
+        playerReady = false;
+        muted = false;
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        playerView = new WebView(this);
+        playerView.setBackgroundColor(Color.BLACK);
+        playerView.setFocusable(true);
+        playerView.setFocusableInTouchMode(true);
+        playerView.setVerticalScrollBarEnabled(false);
+        playerView.setHorizontalScrollBarEnabled(false);
+        WebSettings settings = playerView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setLoadsImagesAutomatically(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setTextZoom(100);
-        settings.setSupportZoom(false);
-        settings.setBuiltInZoomControls(false);
-        settings.setDisplayZoomControls(false);
-        settings.setDefaultTextEncodingName("UTF-8");
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(playerView, true);
+        playerView.addJavascriptInterface(new PlayerBridge(), "SecondShowBridge");
+        playerView.setWebViewClient(new WebViewClient());
+        playerView.setWebChromeClient(new WebChromeClient());
+        root.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
 
-        // The player iframe needs third-party cookies/storage support in WebView.
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setAcceptThirdPartyCookies(webView, true);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
+        controls.setPadding(dp(12), dp(8), dp(12), dp(8));
+        controls.setBackground(round(Color.rgb(10, 13, 20), 14));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1, dp(70), Gravity.BOTTOM);
+        cp.setMargins(dp(14), 0, dp(14), dp(12));
+        root.addView(controls, cp);
 
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                // The app only permits secure web navigation.
-                return !"https".equalsIgnoreCase(request.getUrl().getScheme());
-            }
+        playerControl(controls, "Back", () -> closePlayer(), 72);
+        playerControl(controls, "−10s", () -> seek(-10), 76);
+        playButton = playerControl(controls, "Play", () -> sendCommand(playing ? "pause" : "play", null), 90);
+        playerControl(controls, "+10s", () -> seek(10), 76);
+        playerControl(controls, "Mute", () -> {
+            muted = !muted;
+            sendCommand(muted ? "mute" : "unmute", null);
+        }, 76);
+        playerControl(controls, "Options", () -> showPlaybackOptions(), 90);
+        timeView = text("00:00 / 00:00", 12, MUTED, false);
+        controls.addView(timeView, new LinearLayout.LayoutParams(0, -1, 1));
+        playerTitleView = text(item.title + "  ·  Loading…", 14, WHITE, true);
+        FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(-1, dp(36), Gravity.TOP);
+        titleParams.setMargins(dp(20), dp(10), dp(20), 0);
+        root.addView(playerTitleView, titleParams);
+        setContentView(root);
 
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                loadingPanel.setVisibility(View.GONE);
-                webView.setVisibility(View.VISIBLE);
-                webView.requestFocus();
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(view, request, error);
-                if (request.isForMainFrame()) {
-                    loadingSubtitle.setText("The player page could not be opened. Check the TV's internet connection.");
-                    loadingProgress.setVisibility(View.GONE);
-                    loadingPanel.setVisibility(View.VISIBLE);
-                }
-            }
-        });
-
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customVideoView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-                customVideoView = view;
-                customViewCallback = callback;
-                customVideoView.setFocusable(true);
-                customVideoView.setFocusableInTouchMode(true);
-                webView.setVisibility(View.GONE);
-                loadingPanel.setVisibility(View.GONE);
-                root.addView(customVideoView, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
-                customVideoView.requestFocus();
-                applyImmersiveMode();
-            }
-
-            @Override
-            public void onHideCustomView() {
-                leaveFullscreenVideo(false);
+        String url = playerUrl(item, season, episode);
+        io.execute(() -> {
+            try (java.io.InputStream in = getAssets().open("player.html");
+                 java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                String html = new String(out.toByteArray(), StandardCharsets.UTF_8)
+                        .replace("__PLAYER_URL__", htmlEscape(url));
+                runOnUiThread(() -> {
+                    if (playerView != null) {
+                        playerView.loadDataWithBaseURL("https://secondshow.app/", html, "text/html", "UTF-8", null);
+                        playButton.requestFocus();
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not open the BingeAPI player: " + shortError(e)));
             }
         });
     }
 
-    private void loadPlayerPage() {
-        try (InputStream input = getAssets().open("player.html");
-             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+    private String playerUrl(MediaItem item, int season, int episode) {
+        String path = "movie".equals(item.type) ? "/embed/movie/" + item.id
+                : "/embed/tv/" + item.id + "/" + season + "/" + episode;
+        StringBuilder url = new StringBuilder("https://bingeapi.st").append(path).append("?autoplay=1&theme=dark&right_click=0");
+        String servers = prefs.getString("server_priority", "");
+        String subtitle = prefs.getString("subtitle_language", "");
+        if (!servers.isEmpty()) url.append("&servers=").append(enc(servers));
+        if (!subtitle.isEmpty()) url.append("&sub_lang=").append(enc(subtitle)).append("&sub_os=1");
+        return url.toString();
+    }
+
+    private TextView playerControl(LinearLayout row, String title, Runnable action, int width) {
+        TextView button = action(title, 13);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(width), dp(50));
+        p.rightMargin = dp(6);
+        row.addView(button, p);
+        button.setOnClickListener(v -> action.run());
+        return button;
+    }
+
+    private void seek(int seconds) {
+        if (!playerReady || duration <= 0) { toast("Player is still loading."); return; }
+        sendCommand("seek", Math.max(0, Math.min(duration, playhead + seconds)));
+    }
+
+    private void sendCommand(String command, Double value) {
+        if (playerView == null) return;
+        String js = "window.secondShowPlayerCommand&&window.secondShowPlayerCommand("
+                + JSONObject.quote(command) + "," + (value == null ? "null" : value) + ");";
+        playerView.evaluateJavascript(js, null);
+    }
+
+    private void showPlaybackOptions() {
+        String[] choices = {"Subtitle language: " + subtitleName(),
+                "Server priority: " + serverName(), "Playback settings"};
+        new AlertDialog.Builder(this).setTitle("Playback options").setItems(choices, (dialog, which) -> {
+            if (which == 0) chooseSubtitle();
+            else if (which == 1) chooseServers();
+            else renderSettings();
+        }).setNegativeButton("Close", null).show();
+    }
+
+    private void restartPlayerWithPreferences() {
+        if (selectedItem == null) return;
+        int season = 1;
+        int episode = 1;
+        double resume = playhead;
+        // Preserve the selected TV episode by reading the active player URL context.
+        String itemType = selectedItem.type;
+        if ("tv".equals(itemType)) {
+            season = prefs.getInt("current_season", 1);
+            episode = prefs.getInt("current_episode", 1);
+        }
+        launchPlayer(selectedItem, season, episode, resume);
+    }
+
+    private void closePlayer() {
+        if (playerView != null) {
+            try { playerView.stopLoading(); playerView.removeJavascriptInterface("SecondShowBridge"); playerView.destroy(); }
+            catch (Exception ignored) { }
+            playerView = null;
+        }
+        screen = "details";
+        if (selectedItem != null) renderDetails(selectedItem);
+        else renderHome();
+    }
+
+    private final class PlayerBridge {
+        @JavascriptInterface public void onPlayerEvent(String event, String info) {
+            runOnUiThread(() -> playerEvent(event, info));
+        }
+    }
+
+    private void playerEvent(String event, String info) {
+        playerReady = true;
+        if ("play".equals(event)) {
+            playing = true;
+            if (playButton != null) playButton.setText("Pause");
+        } else if ("pause".equals(event) || "ended".equals(event)) {
+            playing = false;
+            if (playButton != null) playButton.setText("Play");
+        } else if ("time".equals(event)) {
+            playhead = number(info, playhead);
+            updatePlayerTime();
+            if (pendingSeek >= 0 && duration > 0) {
+                double target = pendingSeek;
+                pendingSeek = -1;
+                handler.postDelayed(() -> sendCommand("seek", target), 900);
             }
-            String html = new String(output.toByteArray(), StandardCharsets.UTF_8);
-            webView.loadDataWithBaseURL(PLAYER_BASE_URL, html, "text/html", "UTF-8", null);
-        } catch (IOException error) {
-            loadingSubtitle.setText("The built-in player page is missing. Reinstall Second Show.");
-            loadingProgress.setVisibility(View.GONE);
+        } else if ("duration".equals(event)) {
+            duration = number(info, duration);
+            updatePlayerTime();
+        } else if ("serverchange".equals(event) && playerTitleView != null) {
+            playerTitleView.setText(trim(info));
+        } else if ("error".equals(event) && playerTitleView != null) {
+            playerTitleView.setText("Player error: " + trim(info));
         }
     }
 
-    private void leaveFullscreenVideo(boolean notifyPage) {
-        if (customVideoView == null) return;
-        try {
-            root.removeView(customVideoView);
-        } catch (Exception ignored) { }
-        customVideoView = null;
-        webView.setVisibility(View.VISIBLE);
-        WebChromeClient.CustomViewCallback callback = customViewCallback;
-        customViewCallback = null;
-        if (notifyPage && callback != null) {
-            try {
-                callback.onCustomViewHidden();
-            } catch (Exception ignored) { }
-        }
-        applyImmersiveMode();
-        webView.requestFocus();
+    private void updatePlayerTime() {
+        if (timeView != null) timeView.setText(time(playhead) + " / " + time(duration));
     }
 
-    private void applyImmersiveMode() {
-        Window window = getWindow();
-        window.setStatusBarColor(Color.BLACK);
-        window.setNavigationBarColor(Color.BLACK);
-        window.getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    private void renderSettingsFromPlayer() { renderSettings(); }
+
+    private void openExternal(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { toast("Could not open the browser."); }
     }
 
-    @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) {
-                    backDownAt = SystemClock.uptimeMillis();
-                }
-                return true;
-            }
-            if (event.getAction() == KeyEvent.ACTION_UP) {
-                long held = backDownAt == 0L
-                        ? 0L : SystemClock.uptimeMillis() - backDownAt;
-                backDownAt = 0L;
-                if (held >= LONG_BACK_MS) {
-                    exitApp();
-                } else {
-                    handleShortBack();
-                }
-                return true;
-            }
-        }
-        // D-pad, OK and media keys are passed to the BingeAPI player in WebView.
-        return super.dispatchKeyEvent(event);
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
+
+    private LinearLayout panel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(18));
+        box.setBackground(round(PANEL, 14));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.bottomMargin = dp(16);
+        box.setLayoutParams(p);
+        return box;
     }
 
-    private void handleShortBack() {
-        if (customVideoView != null) {
-            leaveFullscreenVideo(true);
-        } else {
-            Toast.makeText(this, "Hold BACK to exit Second Show", Toast.LENGTH_SHORT).show();
-        }
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        if (bold) view.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        return view;
     }
 
-    private void exitApp() {
-        finishing = true;
-        if (customVideoView != null) {
-            leaveFullscreenVideo(true);
-        }
-        if (webView != null) {
-            webView.stopLoading();
-            CookieManager.getInstance().flush();
-            webView.onPause();
-            webView.destroy();
-            webView = null;
-        }
-        finishAndRemoveTask();
+    private TextView action(String value, int size) {
+        TextView view = text(value, size, WHITE, true);
+        view.setFocusable(true);
+        view.setFocusableInTouchMode(true);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(10), dp(4), dp(10), dp(4));
+        view.setBackground(round(PANEL_HI, 10));
+        view.setOnFocusChangeListener((v, focused) -> {
+            v.setBackground(round(focused ? GOLD : PANEL_HI, 10));
+            ((TextView) v).setTextColor(focused ? Color.BLACK : WHITE);
+            v.setScaleX(focused ? 1.03f : 1f);
+            v.setScaleY(focused ? 1.03f : 1f);
+        });
+        return view;
     }
 
-    @Override
-    public void onBackPressed() {
-        // Back handling is implemented in dispatchKeyEvent for long-press support.
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (webView != null) webView.onPause();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        applyImmersiveMode();
-        if (webView != null) webView.onResume();
-    }
-
-    @Override
-    protected void onDestroy() {
-        if (!finishing && webView != null) {
-            CookieManager.getInstance().flush();
-            webView.destroy();
-            webView = null;
-        }
-        super.onDestroy();
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
     }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private String shortError(Exception e) {
+        String msg = e == null ? "Unknown error" : e.getMessage();
+        if (msg == null || msg.trim().isEmpty()) return "Unknown error";
+        return msg.length() > 120 ? msg.substring(0, 117) + "…" : msg;
+    }
+
+    private static String enc(String value) {
+        try { return URLEncoder.encode(value, "UTF-8"); }
+        catch (Exception ignored) { return value; }
+    }
+
+    private String htmlEscape(String value) {
+        return value.replace("&", "&amp;").replace("\"", "&quot;")
+                .replace("<", "%3C").replace(">", "%3E");
+    }
+
+    private double number(String value, double fallback) {
+        try { return Double.parseDouble(trim(value)); }
+        catch (Exception ignored) { return fallback; }
+    }
+
+    private String trim(String value) {
+        if (value == null) return "";
+        return value.replace("\"", "").replace("\\", "").trim();
+    }
+
+    private String time(double seconds) {
+        int total = (int)Math.max(0, seconds);
+        int h = total / 3600, m = (total % 3600) / 60, s = total % 60;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+                : String.format(Locale.US, "%02d:%02d", m, s);
+    }
+
+    private void immersive() {
+        Window w = getWindow();
+        w.setStatusBarColor(Color.BLACK);
+        w.setNavigationBarColor(Color.BLACK);
+        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    private void exitApp() {
+        if (playerView != null) {
+            try { playerView.stopLoading(); playerView.destroy(); } catch (Exception ignored) { }
+            playerView = null;
+        }
+        io.shutdownNow();
+        finishAndRemoveTask();
+    }
+
+    private void back() {
+        if ("player".equals(screen)) closePlayer();
+        else if ("details".equals(screen)) navigate(returnScreen);
+        else if (!"home".equals(screen)) renderHome();
+        else toast("Hold BACK to exit Second Show.");
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) backDownAt = SystemClock.uptimeMillis();
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                long held = backDownAt == 0 ? 0 : SystemClock.uptimeMillis() - backDownAt;
+                backDownAt = 0;
+                if (held >= LONG_BACK_MS) exitApp(); else back();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public void onBackPressed() { back(); }
+
+    @Override protected void onResume() {
+        super.onResume();
+        immersive();
+        if (playerView != null) playerView.onResume();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (playerView != null) playerView.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (playerView != null) {
+            try { playerView.destroy(); } catch (Exception ignored) { }
+            playerView = null;
+        }
+        io.shutdownNow();
+        super.onDestroy();
     }
 }

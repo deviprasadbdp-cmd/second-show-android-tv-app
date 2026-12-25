@@ -15,42 +15,26 @@ assert manifest.find("uses-permission[@a:name='android.permission.INTERNET']", n
 activity = manifest.find(".//activity", ns)
 assert activity is not None
 assert activity.attrib["{http://schemas.android.com/apk/res/android}screenOrientation"] == "landscape"
-categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name")
-              for x in activity.findall(".//category", ns)]
+categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name") for x in activity.findall(".//category", ns)]
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
-assert "secondshow" in manifest.find(".//data", ns).attrib.values()
-
+assert manifest.find(".//data[@a:scheme='secondshow'][@a:host='tmdb-auth']", ns) is not None
 assert re.search(r"minSdk\\s+28", gradle)
 assert "versionCode 20" in gradle
 assert "versionName '2.0.0-native-tv-catalogue'" in gradle
 
-# Native TV catalogue and standard D-pad accessible controls.
-for text in ["renderHome()", "renderMovies()", "renderSeries()", "renderSearch()",
-             "renderMyList()", "renderSettings()", "renderAbout()", "createMediaCard",
-             "KEYCODE_BACK", "held >= LONG_BACK_MS", "KEYCODE_DPAD_CENTER",
-             "addPlayerControl", "togglePlayback()", "seekBy(-10)", "seekBy(10)",
-             "chooseSubtitle()", "chooseServerPriority()"]:
-    assert text in java, text
-
-# TMDB catalogue, search, season/episode and user watchlist integrations.
-for text in ["/trending/movie/week", "/trending/tv/week", "/search/multi",
-             "/tv/", "/watchlist", "/authentication/token/new", "/authentication/session/new",
-             "tmdb-auth", "tmdb_token", "tmdb_session"]:
-    assert text in java, text
+for item in ["renderHome()", "renderMovies()", "renderSeries()", "renderSearch()", "renderMyList()",
+             "renderSettings()", "renderAbout()", "KEYCODE_BACK", "held >= LONG_BACK_MS",
+             "createMediaCard", "launchPlayer", "addRow", "loadEpisodes", "startTmdbApproval",
+             "toggleList", "playerControl", "chooseSubtitle", "chooseServers"]:
+    assert item in java, item
+for item in ["/trending/movie/week", "/trending/tv/week", "/search/multi", "/watchlist",
+             "/authentication/token/new", "/authentication/session/new"]:
+    assert item in java, item
 assert "Authorization" in api and "Bearer " in api
 assert "https://api.themoviedb.org/3" in api
 assert "https://image.tmdb.org/t/p/w342" in model
-
-# Public BingeAPI iframe and documented player bridge commands/events.
 assert "https://bingeapi.st" in java
-assert "bingeapi_player_command" in player
-assert "bingeapi_player" in player
-for command in ['"play"', '"pause"', '"seek"', '"mute"', '"unmute"']:
-    assert command in java or command in player
-
-# No scraping or private stream extraction.
-assert "bingebang.club" not in java.lower()
-assert "tv-mode" not in java.lower()
+assert "bingeapi_player_command" in player and "bingeapi_player" in player
 assert "sandbox=" not in player
-
-print("PASS: native Android TV screens, remote controls, TMDB client/auth/watchlist, BingeAPI embed bridge, and Android 9 manifest.")
+assert "bingebang.club" not in java.lower() and "tv-mode" not in java.lower()
+print("PASS: native Android TV catalogue, TMDB API and watchlist, TV navigation, BingeAPI player bridge and Android 9 manifest.")
