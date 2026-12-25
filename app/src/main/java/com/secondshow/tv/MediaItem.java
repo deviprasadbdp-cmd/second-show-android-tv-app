@@ -1,61 +1,121 @@
 package com.secondshow.tv;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Lightweight catalogue model shared by movie and TV screens. */
-public final class MediaItem {
-    public final int id;
-    public final String type;
-    public final String title;
-    public final String overview;
-    public final String posterPath;
-    public final String backdropPath;
-    public final String releaseDate;
-    public final double rating;
+import java.util.ArrayList;
 
-    public MediaItem(int id, String type, String title, String overview,
-                     String posterPath, String backdropPath, String releaseDate,
-                     double rating) {
-        this.id = id;
-        this.type = type == null ? "movie" : type;
+/** IMDb-backed item returned by Cinemeta and used directly by BingeAPI. */
+public final class MediaItem {
+    public final String id;
+    public final String type; // "movie" or "series"
+    public final String title;
+    public final String description;
+    public final String poster;
+    public final String background;
+    public final String releaseInfo;
+    public final double rating;
+    public final ArrayList<Episode> episodes;
+
+    public MediaItem(String id, String type, String title, String description,
+                     String poster, String background, String releaseInfo,
+                     double rating, ArrayList<Episode> episodes) {
+        this.id = id == null ? "" : id;
+        this.type = "series".equals(type) ? "series" : "movie";
         this.title = title == null || title.trim().isEmpty() ? "Untitled" : title;
-        this.overview = overview == null ? "" : overview;
-        this.posterPath = posterPath == null ? "" : posterPath;
-        this.backdropPath = backdropPath == null ? "" : backdropPath;
-        this.releaseDate = releaseDate == null ? "" : releaseDate;
+        this.description = description == null ? "" : description;
+        this.poster = poster == null ? "" : poster;
+        this.background = background == null ? "" : background;
+        this.releaseInfo = releaseInfo == null ? "" : releaseInfo;
         this.rating = rating;
+        this.episodes = episodes == null ? new ArrayList<>() : episodes;
     }
 
-    public static MediaItem fromJson(JSONObject value, String fallbackType) {
-        String type = value.optString("media_type", fallbackType);
-        if (!"tv".equals(type) && !"movie".equals(type)) type = fallbackType;
-        String title = "tv".equals(type)
-                ? value.optString("name", value.optString("original_name", ""))
-                : value.optString("title", value.optString("original_title", ""));
-        String date = "tv".equals(type)
-                ? value.optString("first_air_date", "")
-                : value.optString("release_date", "");
+    public static MediaItem fromJson(JSONObject json, String fallbackType) {
+        String type = json.optString("type", fallbackType);
+        if (!"series".equals(type) && !"movie".equals(type)) type = fallbackType;
+        JSONArray videos = json.optJSONArray("videos");
+        ArrayList<Episode> episodes = new ArrayList<>();
+        if (videos != null) {
+            for (int i = 0; i < videos.length(); i++) {
+                JSONObject value = videos.optJSONObject(i);
+                if (value == null) continue;
+                int season = value.optInt("season", 0);
+                int episode = value.optInt("episode", 0);
+                if (season > 0 && episode > 0) {
+                    episodes.add(new Episode(season, episode,
+                            value.optString("title", "Episode " + episode),
+                            value.optString("released", "")));
+                }
+            }
+        }
+        String ratingText = json.optString("imdbRating", "");
+        double rating = json.optDouble("imdbRating", 0.0);
+        if (rating == 0.0 && !ratingText.isEmpty()) {
+            try { rating = Double.parseDouble(ratingText); } catch (Exception ignored) { }
+        }
         return new MediaItem(
-                value.optInt("id"),
+                json.optString("id", ""),
                 type,
-                title,
-                value.optString("overview", ""),
-                value.optString("poster_path", ""),
-                value.optString("backdrop_path", ""),
-                date,
-                value.optDouble("vote_average", 0.0)
+                json.optString("name", json.optString("title", "")),
+                json.optString("description", ""),
+                json.optString("poster", ""),
+                json.optString("background", ""),
+                json.optString("releaseInfo", ""),
+                rating,
+                episodes
         );
     }
 
-    public String key() {
-        return type + ":" + id;
+    public static MediaItem fromStoredJson(JSONObject json) {
+        return fromJson(json, json.optString("type", "movie"));
     }
 
-    public String posterUrl() {
-        return posterPath.isEmpty() ? "" : "https://image.tmdb.org/t/p/w342" + posterPath;
+    public JSONObject toJson() {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("id", id);
+            json.put("type", type);
+            json.put("name", title);
+            json.put("description", description);
+            json.put("poster", poster);
+            json.put("background", background);
+            json.put("releaseInfo", releaseInfo);
+            json.put("imdbRating", rating);
+            JSONArray videos = new JSONArray();
+            for (Episode episode : episodes) videos.put(episode.toJson());
+            json.put("videos", videos);
+        } catch (JSONException ignored) { }
+        return json;
     }
 
-    public String backdropUrl() {
-        return backdropPath.isEmpty() ? "" : "https://image.tmdb.org/t/p/w780" + backdropPath;
+    public String key() { return id; }
+
+    public boolean isSeries() { return "series".equals(type); }
+
+    public static final class Episode {
+        public final int season;
+        public final int number;
+        public final String title;
+        public final String released;
+
+        public Episode(int season, int number, String title, String released) {
+            this.season = season;
+            this.number = number;
+            this.title = title == null ? "" : title;
+            this.released = released == null ? "" : released;
+        }
+
+        JSONObject toJson() {
+            JSONObject json = new JSONObject();
+            try {
+                json.put("season", season);
+                json.put("episode", number);
+                json.put("title", title);
+                json.put("released", released);
+            } catch (JSONException ignored) { }
+            return json;
+        }
     }
 }
