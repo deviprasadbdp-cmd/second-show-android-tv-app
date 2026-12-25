@@ -70,6 +70,7 @@ public final class MainActivity extends Activity {
     private final LruCache<String, Bitmap> images = new LruCache<>(24 * 1024 * 1024);
 
     private SharedPreferences prefs;
+    private SecureStore secureStore;
     private String tmdbToken = "";
     private String tmdbSession = "";
     private String tmdbAccountId = "";
@@ -97,8 +98,9 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        tmdbToken = prefs.getString("tmdb_token", "");
-        tmdbSession = prefs.getString("tmdb_session", "");
+        secureStore = new SecureStore(this);
+        tmdbToken = secureStore.get("tmdb_token");
+        tmdbSession = secureStore.get("tmdb_session");
         tmdbAccountId = prefs.getString("tmdb_account", "");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         immersive();
@@ -115,7 +117,7 @@ public final class MainActivity extends Activity {
         Uri uri = intent == null ? null : intent.getData();
         if (uri == null || !"secondshow".equals(uri.getScheme())
                 || !"tmdb-auth".equals(uri.getHost())) return false;
-        String requestToken = prefs.getString("pending_tmdb_request", "");
+        String requestToken = secureStore.get("pending_tmdb_request");
         if (requestToken.isEmpty() || "false".equalsIgnoreCase(uri.getQueryParameter("approved"))) {
             toast("TMDB account approval was not completed.");
             renderSettings();
@@ -131,8 +133,9 @@ public final class MainActivity extends Activity {
                 JSONObject account = TmdbApi.get("/account?session_id=" + enc(session), tmdbToken);
                 String accountId = account.optString("id", "");
                 if (accountId.isEmpty()) throw new IllegalStateException("TMDB did not return an account ID.");
-                prefs.edit().putString("tmdb_session", session).putString("tmdb_account", accountId)
-                        .remove("pending_tmdb_request").apply();
+                secureStore.put("tmdb_session", session);
+                secureStore.remove("pending_tmdb_request");
+                prefs.edit().putString("tmdb_account", accountId).apply();
                 tmdbSession = session;
                 tmdbAccountId = accountId;
                 runOnUiThread(() -> { toast("TMDB account connected."); renderSettings(); });
@@ -608,9 +611,13 @@ public final class MainActivity extends Activity {
         api.addView(save, bp);
         save.setOnClickListener(v -> {
             tmdbToken = entry.getText().toString().trim();
-            prefs.edit().putString("tmdb_token", tmdbToken).apply();
-            toast("TMDB token saved on this TV.");
-            renderSettings();
+            try {
+                secureStore.put("tmdb_token", tmdbToken);
+                toast("TMDB token saved securely on this TV.");
+                renderSettings();
+            } catch (Exception error) {
+                toast("Could not securely save the TMDB token: " + shortError(error));
+            }
         });
         TextView test = action("Test connection", 15);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(dp(200), dp(46));
@@ -618,7 +625,12 @@ public final class MainActivity extends Activity {
         api.addView(test, tp);
         test.setOnClickListener(v -> {
             tmdbToken = entry.getText().toString().trim();
-            prefs.edit().putString("tmdb_token", tmdbToken).apply();
+            try {
+                secureStore.put("tmdb_token", tmdbToken);
+            } catch (Exception error) {
+                toast("Could not securely save the TMDB token: " + shortError(error));
+                return;
+            }
             io.execute(() -> {
                 try { TmdbApi.get("/trending/movie/day?language=en-US", tmdbToken); runOnUiThread(() -> toast("TMDB connection successful.")); }
                 catch (Exception e) { runOnUiThread(() -> toast("TMDB connection failed: " + shortError(e))); }
@@ -647,7 +659,8 @@ public final class MainActivity extends Activity {
             dpv.topMargin = dp(10);
             account.addView(disconnect, dpv);
             disconnect.setOnClickListener(v -> {
-                prefs.edit().remove("tmdb_session").remove("tmdb_account").apply();
+                secureStore.remove("tmdb_session");
+                prefs.edit().remove("tmdb_account").apply();
                 tmdbSession = ""; tmdbAccountId = ""; renderSettings();
             });
         }
@@ -676,7 +689,7 @@ public final class MainActivity extends Activity {
                 JSONObject data = TmdbApi.get("/authentication/token/new", tmdbToken);
                 String request = data.optString("request_token", "");
                 if (request.isEmpty()) throw new IllegalStateException("No request token returned.");
-                prefs.edit().putString("pending_tmdb_request", request).apply();
+                secureStore.put("pending_tmdb_request", request);
                 String url = "https://www.themoviedb.org/authenticate/" + request
                         + "?redirect_to=" + enc(AUTH_CALLBACK);
                 runOnUiThread(() -> openExternal(url));
