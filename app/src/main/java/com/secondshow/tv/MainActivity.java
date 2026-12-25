@@ -80,6 +80,8 @@ public final class MainActivity extends Activity {
     private FrameLayout root;
     private LinearLayout content;
     private ScrollView contentScroll;
+    private LinearLayout seasonContainer;
+    private LinearLayout episodeContainer;
     private WebView playerView;
     private TextView playButton;
     private TextView timeView;
@@ -437,7 +439,16 @@ public final class MainActivity extends Activity {
             TextView heading = text("Choose a season and episode", 19, WHITE, true);
             heading.setPadding(0, dp(15), 0, dp(8));
             content.addView(heading);
+            seasonContainer = new LinearLayout(this);
+            seasonContainer.setOrientation(LinearLayout.VERTICAL);
+            content.addView(seasonContainer);
+            episodeContainer = new LinearLayout(this);
+            episodeContainer.setOrientation(LinearLayout.VERTICAL);
+            content.addView(episodeContainer);
             loadSeasons(item);
+        } else {
+            seasonContainer = null;
+            episodeContainer = null;
         }
     }
 
@@ -447,25 +458,26 @@ public final class MainActivity extends Activity {
                 JSONObject data = TmdbApi.get("/tv/" + item.id + "?language=en-US", tmdbToken);
                 JSONArray seasons = data.optJSONArray("seasons");
                 runOnUiThread(() -> {
-                    if (!"details".equals(screen)) return;
-                    TextView heading = text("Seasons", 18, WHITE, true);
-                    content.addView(heading);
+                    if (!"details".equals(screen) || seasonContainer == null) return;
+                    seasonContainer.removeAllViews();
                     if (seasons == null) return;
                     LinearLayout row = new LinearLayout(this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
-                    content.addView(row);
+                    seasonContainer.addView(row);
+                    int firstSeason = -1;
                     for (int i = 0; i < seasons.length(); i++) {
                         JSONObject season = seasons.optJSONObject(i);
                         if (season == null) continue;
                         int number = season.optInt("season_number");
                         if (number <= 0) continue;
+                        if (firstSeason < 0) firstSeason = number;
                         TextView button = action("Season " + number, 14);
                         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(125), dp(44));
                         p.rightMargin = dp(8);
                         row.addView(button, p);
                         button.setOnClickListener(v -> loadEpisodes(item, number));
                     }
-                    loadEpisodes(item, 1);
+                    if (firstSeason > 0) loadEpisodes(item, firstSeason);
                 });
             } catch (Exception e) {
                 runOnUiThread(() -> toast("Could not load seasons: " + shortError(e)));
@@ -479,9 +491,10 @@ public final class MainActivity extends Activity {
                 JSONObject data = TmdbApi.get("/tv/" + item.id + "/season/" + season + "?language=en-US", tmdbToken);
                 JSONArray episodes = data.optJSONArray("episodes");
                 runOnUiThread(() -> {
-                    if (!"details".equals(screen)) return;
-                    TextView heading = text("Season " + season, 18, WHITE, true);
-                    content.addView(heading);
+                    if (!"details".equals(screen) || episodeContainer == null) return;
+                    episodeContainer.removeAllViews();
+                    TextView heading = text("Season " + season + " episodes", 18, WHITE, true);
+                    episodeContainer.addView(heading);
                     if (episodes == null) return;
                     for (int i = 0; i < episodes.length(); i++) {
                         JSONObject episode = episodes.optJSONObject(i);
@@ -493,7 +506,7 @@ public final class MainActivity extends Activity {
                         button.setPadding(dp(14), 0, dp(10), 0);
                         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(48));
                         p.bottomMargin = dp(5);
-                        content.addView(button, p);
+                        episodeContainer.addView(button, p);
                         button.setOnClickListener(v -> launchPlayer(item, season, number, 0));
                     }
                 });
