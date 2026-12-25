@@ -500,7 +500,7 @@ public final class MainActivity extends Activity {
             watch.setOnClickListener(v -> launchPlayer(item, 1, 1, 0));
             WatchProgress progress = findProgress(item.id, 1, 1);
             if (progress != null && progress.position > 15) {
-                TextView resume = action("↻  Resume from " + time(progress.position), 14);
+                TextView resume = action("↻  Resume from " + formatTime(progress.position), 14);
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(245), dp(46));
                 rp.topMargin = dp(7);
                 copy.addView(resume, rp);
@@ -621,7 +621,7 @@ public final class MainActivity extends Activity {
             card.addView(text(item.item.title, 15, WHITE, true));
             card.addView(text(item.item.isSeries() ? "S" + item.season + " · E" + item.episode
                     : "Movie", 13, MUTED, false));
-            card.addView(text("Resume from " + time(item.position), 12, GOLD, true));
+            card.addView(text("Resume from " + formatTime(item.position), 12, GOLD, true));
             card.setOnFocusChangeListener((v, focused) -> v.setBackground(round(focused ? PANEL_HI : PANEL, 10)));
             card.setOnClickListener(v -> launchPlayer(item.item, item.season, item.episode, item.position));
         }
@@ -665,92 +665,6 @@ public final class MainActivity extends Activity {
         JSONArray array = new JSONArray();
         for (MediaItem item : values) array.put(item.toJson());
         return array;
-    }
-
-    private ArrayList<WatchProgress> loadProgress() {
-        ArrayList<WatchProgress> values = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(prefs.getString("progress", "[]"));
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject value = array.optJSONObject(i);
-                if (value == null) continue;
-                JSONObject media = value.optJSONObject("media");
-                if (media == null) continue;
-                values.add(new WatchProgress(MediaItem.fromStoredJson(media),
-                        value.optInt("season", 1), value.optInt("episode", 1),
-                        value.optDouble("position", 0), value.optDouble("duration", 0),
-                        value.optLong("updated", 0)));
-            }
-        } catch (JSONException ignored) { }
-        Collections.sort(values, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-        return values;
-    }
-
-    private void saveProgress(WatchProgress value) {
-        ArrayList<WatchProgress> values = loadProgress();
-        boolean replaced = false;
-        for (int i = 0; i < values.size(); i++) {
-            WatchProgress old = values.get(i);
-            if (old.item.id.equals(value.item.id) && old.season == value.season && old.episode == value.episode) {
-                values.set(i, value);
-                replaced = true;
-                break;
-            }
-        }
-        if (!replaced) values.add(0, value);
-        Collections.sort(values, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-        while (values.size() > 12) values.remove(values.size() - 1);
-        JSONArray array = new JSONArray();
-        for (WatchProgress p : values) array.put(p.toJson());
-        prefs.edit().putString("progress", array.toString()).apply();
-    }
-
-    private WatchProgress findProgress(String id, int season, int episode) {
-        for (WatchProgress value : loadProgress()) {
-            if (value.item.id.equals(id) && value.season == season && value.episode == episode) return value;
-        }
-        return null;
-    }
-
-    private void removeProgress(String id, int season, int episode) {
-        ArrayList<WatchProgress> values = loadProgress();
-        Iterator<WatchProgress> it = values.iterator();
-        while (it.hasNext()) {
-            WatchProgress p = it.next();
-            if (p.item.id.equals(id) && p.season == season && p.episode == episode) it.remove();
-        }
-        JSONArray array = new JSONArray();
-        for (WatchProgress p : values) array.put(p.toJson());
-        prefs.edit().putString("progress", array.toString()).apply();
-    }
-
-    private static final class WatchProgress {
-        final MediaItem item;
-        final int season;
-        final int episode;
-        final double position;
-        final double duration;
-        final long updatedAt;
-
-        WatchProgress(MediaItem item, int season, int episode, double position, double duration) {
-            this(item, season, episode, position, duration, System.currentTimeMillis());
-        }
-        WatchProgress(MediaItem item, int season, int episode, double position, double duration, long updatedAt) {
-            this.item = item; this.season = season; this.episode = episode;
-            this.position = position; this.duration = duration; this.updatedAt = updatedAt;
-        }
-        JSONObject toJson() {
-            JSONObject value = new JSONObject();
-            try {
-                value.put("media", item.toJson());
-                value.put("season", season);
-                value.put("episode", episode);
-                value.put("position", position);
-                value.put("duration", duration);
-                value.put("updated", updatedAt);
-            } catch (JSONException ignored) { }
-            return value;
-        }
     }
 
     // -------------------- Settings and credits --------------------
@@ -1025,50 +939,6 @@ public final class MainActivity extends Activity {
     private void restartPlayerPreservingPosition() {
         if (selectedItem == null) return;
         launchPlayer(selectedItem, playerSeason, playerEpisode, currentTime);
-    }
-
-    private void chooseSubtitle() {
-        String[] labels = {"Off", "English", "Hindi", "Japanese"};
-        String[] codes = {"", "eng", "hin", "jpn"};
-        int selected = indexOf(codes, subtitleDefault);
-        new AlertDialog.Builder(this).setTitle("Default subtitles")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
-                    subtitleDefault = codes[which];
-                    prefs.edit().putString("subtitle_language", subtitleDefault).apply();
-                    d.dismiss();
-                    if ("player".equals(screen)) restartPlayerPreservingPosition(); else renderSettings();
-                }).setNegativeButton("Cancel", null).show();
-    }
-
-    private void chooseServerOrder() {
-        String[] labels = {"Automatic (recommended)", "4K-capable servers first", "Indian multi-audio first"};
-        String[] values = {"", "87,84,95", "81,96"};
-        int selected = indexOf(values, serverOrder);
-        new AlertDialog.Builder(this).setTitle("Server preference")
-                .setSingleChoiceItems(labels, selected, (d, which) -> {
-                    serverOrder = values[which];
-                    prefs.edit().putString("server_order", serverOrder).apply();
-                    d.dismiss();
-                    if ("player".equals(screen)) restartPlayerPreservingPosition(); else renderSettings();
-                }).setNegativeButton("Cancel", null).show();
-    }
-
-    private int indexOf(String[] values, String target) {
-        for (int i = 0; i < values.length; i++) if (values[i].equals(target)) return i;
-        return 0;
-    }
-
-    private String subtitleName() {
-        if ("eng".equals(subtitleDefault)) return "English";
-        if ("hin".equals(subtitleDefault)) return "Hindi";
-        if ("jpn".equals(subtitleDefault)) return "Japanese";
-        return "Off";
-    }
-
-    private String serverName() {
-        if ("87,84,95".equals(serverOrder)) return "4K first";
-        if ("81,96".equals(serverOrder)) return "Indian multi-audio first";
-        return "Automatic";
     }
 
     private final class PlayerBridge {
