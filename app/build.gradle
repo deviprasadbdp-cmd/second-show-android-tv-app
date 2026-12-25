@@ -10,8 +10,8 @@ android {
         applicationId 'com.secondshow.tv'
         minSdk 28
         targetSdk 28
-        versionCode 23
-        versionName '3.0.0-no-registration'
+        versionCode 24
+        versionName '3.0.1-no-registration-cache'
     }
 
     compileOptions {
