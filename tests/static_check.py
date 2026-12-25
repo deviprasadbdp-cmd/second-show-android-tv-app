@@ -20,8 +20,8 @@ categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name") f
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
 assert manifest.find(".//data[@a:scheme='secondshow'][@a:host='tmdb-auth']", ns) is not None
 assert re.search(r"minSdk\s+28", gradle)
-assert "versionCode 21" in gradle
-assert "versionName '2.0.1-native-tv-keystore'" in gradle
+assert "versionCode 22" in gradle
+assert "versionName '2.0.2-native-tv-attribution'" in gradle
 
 for item in ["renderHome()", "renderMovies()", "renderSeries()", "renderSearch()", "renderMyList()",
              "renderSettings()", "renderAbout()", "KEYCODE_BACK", "held >= LONG_BACK_MS",
@@ -37,6 +37,9 @@ assert "https://image.tmdb.org/t/p/w342" in model
 assert "AndroidKeyStore" in secure and "AES/GCM/NoPadding" in secure
 assert "secureStore.put(\"tmdb_token\"" in java
 assert "secureStore.put(\"tmdb_session\"" in java
+assert "blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg" in java
+assert "This product uses the TMDB API but is not endorsed or certified by TMDB." in java
+assert "if (!\"tv\".equals(type) && !\"movie\".equals(type)) continue;" in java
 assert "https://bingeapi.st" in java
 assert "bingeapi_player_command" in player and "bingeapi_player" in player
 assert "sandbox=" not in player
