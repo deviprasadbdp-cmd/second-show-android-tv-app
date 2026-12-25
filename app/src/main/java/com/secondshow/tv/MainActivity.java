@@ -318,7 +318,8 @@ public final class MainActivity extends Activity {
             JSONObject json = list.optJSONObject(i);
             if (json == null) continue;
             String type = json.optString("media_type", fallbackType);
-            if (!"tv".equals(type) && !"movie".equals(type)) type = fallbackType;
+            // TMDB multi-search includes people; the catalogue displays only movies and TV.
+            if (!"tv".equals(type) && !"movie".equals(type)) continue;
             MediaItem item = MediaItem.fromJson(json, type);
             if (item.id > 0) row.addView(createMediaCard(item));
         }
@@ -781,7 +782,23 @@ public final class MainActivity extends Activity {
         LinearLayout box = panel();
         box.addView(text("SECOND SHOW", 28, GOLD, true));
         box.addView(text("Native Android TV browsing with BingeAPI-powered playback.", 16, WHITE, false));
-        box.addView(text("TMDB provides catalogue metadata and images. This product uses the TMDB API but is not endorsed or certified by TMDB.", 14, MUTED, false));
+        box.addView(text("TMDB provides catalogue metadata and images.", 14, MUTED, false));
+        WebView tmdbLogo = new WebView(this);
+        tmdbLogo.setFocusable(false);
+        tmdbLogo.setBackgroundColor(PANEL);
+        tmdbLogo.setHorizontalScrollBarEnabled(false);
+        tmdbLogo.setVerticalScrollBarEnabled(false);
+        tmdbLogo.getSettings().setJavaScriptEnabled(false);
+        String attributionHtml = "<!doctype html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'></head>"
+                + "<body style='margin:0;background:#12161f;display:flex;align-items:center;height:100%;'>"
+                + "<img alt='TMDB' style='height:42px;width:auto;max-width:180px;object-fit:contain;' "
+                + "src='https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg'>"
+                + "</body></html>";
+        tmdbLogo.loadDataWithBaseURL("https://www.themoviedb.org/", attributionHtml, "text/html", "UTF-8", null);
+        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(dp(190), dp(54));
+        logoParams.topMargin = dp(8);
+        box.addView(tmdbLogo, logoParams);
+        box.addView(text("This product uses the TMDB API but is not endorsed or certified by TMDB.", 14, MUTED, false));
         box.addView(text("BingeAPI provides video playback through its official iframe integration. BingeBang account watchlists and playback history are not exposed through a documented BingeAPI account API.", 14, MUTED, false));
         content.addView(box);
     }
