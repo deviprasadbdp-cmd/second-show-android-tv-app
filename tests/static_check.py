@@ -18,7 +18,7 @@ assert activity.attrib["{http://schemas.android.com/apk/res/android}screenOrient
 categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name") for x in activity.findall(".//category", ns)]
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
 assert manifest.find(".//data[@a:scheme='secondshow'][@a:host='tmdb-auth']", ns) is not None
-assert re.search(r"minSdk\\s+28", gradle)
+assert re.search(r"minSdk\s+28", gradle)
 assert "versionCode 20" in gradle
 assert "versionName '2.0.0-native-tv-catalogue'" in gradle
 
