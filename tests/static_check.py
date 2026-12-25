@@ -19,7 +19,7 @@ categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name")
               for x in activity.findall(".//category", ns)]
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
 assert manifest.find(".//data", ns) is None
-assert re.search(r"minSdk\\s+28", gradle)
+assert re.search(r"minSdk\s+28", gradle)
 assert "versionCode 23" in gradle
 assert "versionName '3.0.0-no-registration'" in gradle
 
