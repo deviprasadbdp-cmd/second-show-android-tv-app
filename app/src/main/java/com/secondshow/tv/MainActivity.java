@@ -292,12 +292,12 @@ public final class MainActivity extends Activity {
             String type = json.optString("media_type", fallbackType);
             if (!"tv".equals(type) && !"movie".equals(type)) type = fallbackType;
             MediaItem item = MediaItem.fromJson(json, type);
-            if (item.id > 0) row.addView(mediaCard(item));
+            if (item.id > 0) row.addView(createMediaCard(item));
         }
         section.addView(horizontal, new LinearLayout.LayoutParams(-1, dp(244)));
     }
 
-    private View mediaCard(MediaItem item) {
+    private View createMediaCard(MediaItem item) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setFocusable(true);
