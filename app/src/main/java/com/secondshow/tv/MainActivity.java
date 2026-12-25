@@ -5,7 +5,9 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -15,7 +17,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -83,6 +87,13 @@ public final class MainActivity extends Activity {
     private WebView playerView;
     private View fullscreenView;
     private WebChromeClient.CustomViewCallback fullscreenCallback;
+    private RemotePointerView remotePointer;
+    private boolean remotePointerMode;
+    private boolean pointerActivatedForCurrentPress;
+    private long okDownAt;
+    private Runnable enablePointerRunnable;
+    private float remotePointerX;
+    private float remotePointerY;
     private LinearLayout playerControls;
     private TextView playerStatus;
     private TextView playPauseButton;
@@ -882,6 +893,8 @@ public final class MainActivity extends Activity {
                 root.addView(fullscreenView, new FrameLayout.LayoutParams(-1, -1));
                 if (playerControls != null) playerControls.bringToFront();
                 if (playerStatus != null) playerStatus.bringToFront();
+                if (remotePointer != null && remotePointer.getVisibility() == View.VISIBLE)
+                    remotePointer.bringToFront();
                 immersive();
             }
             @Override public void onHideCustomView() { hideFullscreen(false); }
@@ -925,6 +938,15 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(-1, dp(36), Gravity.TOP);
         statusParams.setMargins(dp(18), dp(8), dp(18), 0);
         root.addView(playerStatus, statusParams);
+
+        remotePointer = new RemotePointerView();
+        remotePointer.setVisibility(View.GONE);
+        remotePointer.setClickable(false);
+        remotePointer.setFocusable(false);
+        FrameLayout.LayoutParams pointerParams = new FrameLayout.LayoutParams(
+                dp(30), dp(30), Gravity.TOP | Gravity.LEFT);
+        root.addView(remotePointer, pointerParams);
+
         setContentView(root);
         immersive();
 
@@ -1093,6 +1115,7 @@ public final class MainActivity extends Activity {
 
     private void showPlayerOverlay(boolean resetFocus) {
         if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
+        disableRemotePointerMode(false);
         playerInteractionMode = false;
         playerOverlayVisible = true;
         if (playerView != null) {
@@ -1121,7 +1144,159 @@ public final class MainActivity extends Activity {
         playerView.requestFocus();
         playerView.evaluateJavascript("window.secondShowFocusPlayer&&window.secondShowFocusPlayer();", null);
         if (showHint) {
-            toast("BingeAPI controls active. Use the player menu for quality, subtitles and servers. Press BACK for Second Show controls.");
+            toast("BingeAPI controls active. Hold OK for pointer mode; arrows move and OK clicks. BACK returns to Second Show.");
+        }
+    }
+
+    private boolean handleEmbeddedRemoteKey(KeyEvent event) {
+        int keyCode = event.getKeyCode();
+        boolean center = keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean direction = keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
+
+        if (center && event.getAction() == KeyEvent.ACTION_UP && pointerActivatedForCurrentPress) {
+            pointerActivatedForCurrentPress = false;
+            okDownAt = 0;
+            return true;
+        }
+
+        if (remotePointerMode) {
+            if (direction) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) moveRemotePointer(event);
+                return true;
+            }
+            if (center) {
+                if (event.getAction() == KeyEvent.ACTION_UP) clickAtRemotePointer();
+                return true;
+            }
+            return false;
+        }
+
+        if (center) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    okDownAt = SystemClock.uptimeMillis();
+                    pointerActivatedForCurrentPress = false;
+                    if (enablePointerRunnable != null) handler.removeCallbacks(enablePointerRunnable);
+                    enablePointerRunnable = () -> {
+                        if (okDownAt != 0 && playerInteractionMode && !remotePointerMode) {
+                            pointerActivatedForCurrentPress = true;
+                            enableRemotePointerMode();
+                        }
+                    };
+                    handler.postDelayed(enablePointerRunnable, 650);
+                }
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (enablePointerRunnable != null) handler.removeCallbacks(enablePointerRunnable);
+                enablePointerRunnable = null;
+                okDownAt = 0;
+                if (!pointerActivatedForCurrentPress) sendCommand("toggle", null);
+                return true;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void enableRemotePointerMode() {
+        if (root == null || remotePointer == null) return;
+        remotePointerMode = true;
+        float width = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        float height = root.getHeight() > 0 ? root.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        if (remotePointerX <= 0 || remotePointerY <= 0) {
+            remotePointerX = width * 0.5f;
+            remotePointerY = height * 0.5f;
+        }
+        positionRemotePointer();
+        remotePointer.setVisibility(View.VISIBLE);
+        remotePointer.bringToFront();
+        toast("Pointer mode: arrows move the cursor; OK clicks. BACK exits pointer mode.");
+    }
+
+    private void disableRemotePointerMode(boolean showHint) {
+        remotePointerMode = false;
+        pointerActivatedForCurrentPress = false;
+        okDownAt = 0;
+        if (enablePointerRunnable != null) handler.removeCallbacks(enablePointerRunnable);
+        enablePointerRunnable = null;
+        if (remotePointer != null) remotePointer.setVisibility(View.GONE);
+        if (showHint) toast("Pointer mode off.");
+    }
+
+    private void moveRemotePointer(KeyEvent event) {
+        if (root == null || remotePointer == null) return;
+        float step = dp(28) * Math.min(3.0f, 1.0f + event.getRepeatCount() * 0.35f);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT) remotePointerX -= step;
+        else if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT) remotePointerX += step;
+        else if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) remotePointerY -= step;
+        else if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN) remotePointerY += step;
+        float width = root.getWidth() > 0 ? root.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        float height = root.getHeight() > 0 ? root.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        float margin = dp(15);
+        remotePointerX = Math.max(margin, Math.min(width - margin, remotePointerX));
+        remotePointerY = Math.max(margin, Math.min(height - margin, remotePointerY));
+        positionRemotePointer();
+    }
+
+    private void positionRemotePointer() {
+        if (root == null || remotePointer == null) return;
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) remotePointer.getLayoutParams();
+        params.leftMargin = Math.round(remotePointerX - dp(15));
+        params.topMargin = Math.round(remotePointerY - dp(15));
+        root.updateViewLayout(remotePointer, params);
+    }
+
+    private void clickAtRemotePointer() {
+        View target = fullscreenView != null ? fullscreenView : playerView;
+        if (target == null || root == null) return;
+        int[] rootLocation = new int[2];
+        int[] targetLocation = new int[2];
+        root.getLocationOnScreen(rootLocation);
+        target.getLocationOnScreen(targetLocation);
+        float x = remotePointerX + rootLocation[0] - targetLocation[0];
+        float y = remotePointerY + rootLocation[1] - targetLocation[1];
+        if (x < 0 || y < 0 || x > target.getWidth() || y > target.getHeight()) return;
+
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        target.dispatchTouchEvent(down);
+        down.recycle();
+
+        MotionEvent up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        target.dispatchTouchEvent(up);
+        up.recycle();
+    }
+
+    private final class RemotePointerView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        RemotePointerView() {
+            super(MainActivity.this);
+            setWillNotDraw(false);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float centerX = getWidth() * 0.5f;
+            float centerY = getHeight() * 0.5f;
+            paint.setColor(GOLD);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            canvas.drawCircle(centerX, centerY, dp(10), paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(centerX, centerY, dp(2), paint);
+            paint.setColor(Color.WHITE);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            canvas.drawCircle(centerX, centerY, dp(13), paint);
         }
     }
 
@@ -1381,6 +1556,9 @@ public final class MainActivity extends Activity {
                 return true;
             }
         }
+        if ("player".equals(screen) && playerInteractionMode && handleEmbeddedRemoteKey(event))
+            return true;
+
         if ("player".equals(screen) && !playerInteractionMode && event.getAction() == KeyEvent.ACTION_DOWN
                 && isPlayerNavigationKey(event.getKeyCode())) {
             if (!playerOverlayVisible) {
