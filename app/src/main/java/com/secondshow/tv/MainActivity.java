@@ -1036,8 +1036,8 @@ public final class MainActivity extends Activity {
             playing = false;
             if (playPauseButton != null) playPauseButton.setText("Play");
             saveCurrentProgress();
-            showPlayerOverlay(false);
-            if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Paused");
+            if (!playerInteractionMode) showPlayerOverlay(false);
+            if (playerStatus != null && !playerInteractionMode) playerStatus.setText(playerTitle + "  ·  Paused");
         } else if ("ended".equals(event)) {
             playing = false;
             showPlayerOverlay(false);
@@ -1055,8 +1055,9 @@ public final class MainActivity extends Activity {
             maybeRestorePosition();
         } else if ("buffering".equals(event)) {
             if ("true".equalsIgnoreCase(clean(info))) {
-                showPlayerOverlay(false);
-                if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Buffering…");
+                if (!playerInteractionMode) showPlayerOverlay(false);
+                if (playerStatus != null && !playerInteractionMode)
+                    playerStatus.setText(playerTitle + "  ·  Buffering…");
             }
         } else if ("serverchange".equals(event) && playerStatus != null) {
             playerStatus.setText(playerTitle + "  ·  " + clean(info));
