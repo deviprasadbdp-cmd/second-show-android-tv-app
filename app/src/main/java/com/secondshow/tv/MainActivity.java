@@ -140,12 +140,35 @@ public final class MainActivity extends Activity {
                 prefs.edit().putString("tmdb_account", accountId).apply();
                 tmdbSession = session;
                 tmdbAccountId = accountId;
-                runOnUiThread(() -> { toast("TMDB account connected."); renderSettings(); });
+                int imported = syncLocalWatchlist(session, accountId);
+                runOnUiThread(() -> {
+                    toast("TMDB account connected. Imported " + imported + " saved titles.");
+                    renderSettings();
+                });
             } catch (Exception error) {
                 runOnUiThread(() -> { toast("TMDB sign-in failed: " + shortError(error)); renderSettings(); });
             }
         });
         return true;
+    }
+
+
+    private int syncLocalWatchlist(String session, String accountId) {
+        int imported = 0;
+        for (MediaItem item : loadLocalList()) {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("media_type", item.type);
+                body.put("media_id", item.id);
+                body.put("watchlist", true);
+                TmdbApi.post("/account/" + accountId + "/watchlist?session_id="
+                        + enc(session), tmdbToken, body);
+                imported++;
+            } catch (Exception ignored) {
+                // Continue importing the rest of the local list.
+            }
+        }
+        return imported;
     }
 
     private boolean hasToken() { return tmdbToken != null && !tmdbToken.trim().isEmpty(); }
@@ -433,7 +456,7 @@ public final class MainActivity extends Activity {
         copy.addView(play, pp);
         play.setOnClickListener(v -> {
             if ("movie".equals(item.type)) launchPlayer(item, 1, 1, 0);
-            else loadSeasons(item);
+            else toast("Choose a season and episode below.");
         });
         if ("tv".equals(item.type)) {
             TextView heading = text("Choose a season and episode", 19, WHITE, true);
@@ -520,11 +543,14 @@ public final class MainActivity extends Activity {
         browseShell("list", "My List", tmdbSession.isEmpty()
                 ? "Saved on this device · connect TMDB for account sync"
                 : "TMDB account watchlist · synced across devices");
-        if (!hasToken()) { setupPanel(); return; }
         ArrayList<MediaItem> local = loadLocalList();
         if (!local.isEmpty()) {
             content.addView(text("Saved on this device", 19, WHITE, true));
             fillCards(content, toJson(local), "movie");
+        }
+        if (!hasToken()) {
+            content.addView(text("Add a TMDB API Read Access Token in Settings to browse titles and connect account watchlist sync.", 15, MUTED, false));
+            return;
         }
         if (!tmdbSession.isEmpty() && !tmdbAccountId.isEmpty()) {
             addRow("TMDB Movie Watchlist", "/account/" + tmdbAccountId
@@ -797,27 +823,35 @@ public final class MainActivity extends Activity {
         root.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
-        controls.setPadding(dp(12), dp(8), dp(12), dp(8));
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setPadding(dp(10), dp(7), dp(10), dp(7));
         controls.setBackground(round(Color.rgb(10, 13, 20), 14));
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1, dp(70), Gravity.BOTTOM);
-        cp.setMargins(dp(14), 0, dp(14), dp(12));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-1, dp(122), Gravity.BOTTOM);
+        cp.setMargins(dp(12), 0, dp(12), dp(10));
         root.addView(controls, cp);
 
-        playerControl(controls, "Back", () -> closePlayer(), 72);
-        playerControl(controls, "−10s", () -> seek(-10), 76);
-        playButton = playerControl(controls, "Play", () -> sendCommand(playing ? "pause" : "play", null), 90);
-        playerControl(controls, "+10s", () -> seek(10), 76);
-        playerControl(controls, "Vol−", () -> changeVolume(-0.1), 68);
-        playerControl(controls, "Vol+", () -> changeVolume(0.1), 68);
-        playerControl(controls, "Mute", () -> {
+        LinearLayout firstRow = new LinearLayout(this);
+        firstRow.setOrientation(LinearLayout.HORIZONTAL);
+        firstRow.setGravity(Gravity.CENTER_VERTICAL);
+        controls.addView(firstRow, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout secondRow = new LinearLayout(this);
+        secondRow.setOrientation(LinearLayout.HORIZONTAL);
+        secondRow.setGravity(Gravity.CENTER_VERTICAL);
+        controls.addView(secondRow, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        playerControl(firstRow, "Back", () -> closePlayer(), 70);
+        playerControl(firstRow, "−10s", () -> seek(-10), 74);
+        playButton = playerControl(firstRow, "Pause", () -> sendCommand(playing ? "pause" : "play", null), 82);
+        playerControl(firstRow, "+10s", () -> seek(10), 74);
+        playerControl(secondRow, "Vol−", () -> changeVolume(-0.1), 58);
+        playerControl(secondRow, "Vol+", () -> changeVolume(0.1), 58);
+        playerControl(secondRow, "Mute", () -> {
             muted = !muted;
             sendCommand(muted ? "mute" : "unmute", null);
-        }, 68);
-        playerControl(controls, "Options", () -> showPlaybackOptions(), 86);
+        }, 58);
+        playerControl(secondRow, "Options", () -> showPlaybackOptions(), 78);
         timeView = text("00:00 / 00:00", 12, MUTED, false);
-        controls.addView(timeView, new LinearLayout.LayoutParams(0, -1, 1));
+        secondRow.addView(timeView, new LinearLayout.LayoutParams(0, -1, 1));
         playerTitleView = text(item.title + "  ·  Loading…", 14, WHITE, true);
         FrameLayout.LayoutParams titleParams = new FrameLayout.LayoutParams(-1, dp(36), Gravity.TOP);
         titleParams.setMargins(dp(20), dp(10), dp(20), 0);
