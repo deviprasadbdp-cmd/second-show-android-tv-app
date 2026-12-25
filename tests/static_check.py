@@ -20,8 +20,8 @@ categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name")
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
 assert manifest.find(".//data", ns) is None
 assert re.search(r"minSdk\s+28", gradle)
-assert "versionCode 25" in gradle
-assert "versionName '3.0.2-no-registration-retry'" in gradle
+assert "versionCode 26" in gradle
+assert "versionName '3.0.3-tv-player-ui'" in gradle
 
 # One-tap first launch: no user tokens, accounts, pairing, or registration.
 for forbidden in ["tmdb_token", "tmdb_session", "startTmdbApproval", "authentication/token/new",
@@ -52,6 +52,15 @@ assert "bingeapi_player_command" in player and "bingeapi_player" in player
 for cmd in ["play", "pause", "seek", "volume", "mute", "unmute", "fullscreen"]:
     assert cmd in java
 assert "onShowCustomView" in java and "onHideCustomView" in java
+
+# TV playback UX: overlay auto-hides, and the native remote can hand focus to the embedded player UI.
+assert "schedulePlayerOverlayHide()" in java
+assert "enterEmbeddedPlayerControls()" in java
+assert "window.secondShowFocusPlayer" in player
+assert "tabindex=\"0\"" in player
+assert "setVisibility(View.GONE)" in java
+assert "loadPoster(item.item.poster, poster)" in java
+assert "ProgressBar" in java
 
 # Local watchlist and Continue Watching; no cloud account required.
 for item in ["watchlist", "progress", "Continue Watching", "saveCurrentProgress",
