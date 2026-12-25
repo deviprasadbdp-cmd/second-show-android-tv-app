@@ -917,7 +917,7 @@ public final class MainActivity extends Activity {
             sendCommand(muted ? "mute" : "unmute", null);
         }, 58);
         addPlayerButton(secondRow, "Options", () -> showPlaybackOptions(), 76);
-        addPlayerButton(secondRow, "Player Menu", () -> enterEmbeddedPlayerControls(), 96);
+        addPlayerButton(secondRow, "Quality / Menu", () -> enterEmbeddedPlayerControls(), 110);
         playerTime = text("00:00 / 00:00", 12, MUTED, false);
         secondRow.addView(playerTime, new LinearLayout.LayoutParams(0, -1, 1f));
 
@@ -991,7 +991,7 @@ public final class MainActivity extends Activity {
         String[] values = {
                 "Subtitle language: " + subtitleName(),
                 "Server preference: " + serverName(),
-                "Open BingeAPI player menu",
+                "Open player menu (quality, subtitles and servers)",
                 "Retry this title"
         };
         new AlertDialog.Builder(this).setTitle("Playback options")
@@ -1083,12 +1083,12 @@ public final class MainActivity extends Activity {
         if (!playing || playerInteractionMode) return;
         playerOverlayHideRunnable = () -> {
             if (playing && !playerInteractionMode) {
-                playerOverlayVisible = false;
-                if (playerControls != null) playerControls.setVisibility(View.GONE);
-                if (playerStatus != null) playerStatus.setVisibility(View.GONE);
+                // Hand D-pad focus to BingeAPI when the app's temporary overlay fades.
+                // This keeps the embedded player's own controls (including quality) usable.
+                focusEmbeddedPlayer(false);
             }
         };
-        handler.postDelayed(playerOverlayHideRunnable, 4500);
+        handler.postDelayed(playerOverlayHideRunnable, 3500);
     }
 
     private void showPlayerOverlay(boolean resetFocus) {
@@ -1106,6 +1106,10 @@ public final class MainActivity extends Activity {
     }
 
     private void enterEmbeddedPlayerControls() {
+        focusEmbeddedPlayer(true);
+    }
+
+    private void focusEmbeddedPlayer(boolean showHint) {
         if (playerView == null) return;
         if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
         playerInteractionMode = true;
@@ -1116,7 +1120,9 @@ public final class MainActivity extends Activity {
         playerView.setFocusableInTouchMode(true);
         playerView.requestFocus();
         playerView.evaluateJavascript("window.secondShowFocusPlayer&&window.secondShowFocusPlayer();", null);
-        toast("Player controls active. Use arrows and OK. Press BACK to return.");
+        if (showHint) {
+            toast("BingeAPI controls active. Use the player menu for quality, subtitles and servers. Press BACK for Second Show controls.");
+        }
     }
 
     private boolean isPlayerNavigationKey(int keyCode) {
