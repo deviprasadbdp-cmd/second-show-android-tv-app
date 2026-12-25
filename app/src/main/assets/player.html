@@ -11,7 +11,7 @@ iframe{position:fixed;inset:0;display:block;width:100%;height:100%;border:0;back
 </style>
 </head>
 <body>
-<iframe id="bingeapi-player" src="__PLAYER_URL__"
+<iframe id="bingeapi-player" src="__PLAYER_URL__" tabindex="0"
  allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen></iframe>
 <script>
 (function(){
@@ -19,6 +19,11 @@ iframe{position:fixed;inset:0;display:block;width:100%;height:100%;border:0;back
  window.secondShowPlayerCommand=function(command,value){
   if(!player||!player.contentWindow)return false;
   player.contentWindow.postMessage({source:"bingeapi_player_command",command:command,value:value},"*");
+  return true;
+ };
+ window.secondShowFocusPlayer=function(){
+  if(!player)return false;
+  try{player.focus();if(player.contentWindow)player.contentWindow.focus();}catch(ignored){}
   return true;
  };
  window.addEventListener("message",function(event){
