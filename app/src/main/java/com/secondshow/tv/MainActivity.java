@@ -944,12 +944,23 @@ public final class MainActivity extends Activity {
     }
 
     private void showPlaybackOptions() {
-        String[] values = {"Subtitle language: " + subtitleName(), "Server preference: " + serverName()};
+        String[] values = {
+                "Subtitle language: " + subtitleName(),
+                "Server preference: " + serverName(),
+                "Retry this title"
+        };
         new AlertDialog.Builder(this).setTitle("Playback options")
                 .setItems(values, (dialog, which) -> {
                     if (which == 0) chooseSubtitle();
-                    else chooseServerOrder();
+                    else if (which == 1) chooseServerOrder();
+                    else retryCurrentTitle();
                 }).setNegativeButton("Close", null).show();
+    }
+
+    private void retryCurrentTitle() {
+        if (selectedItem == null) return;
+        double resumeAt = currentTime > 15 ? currentTime : 0;
+        launchPlayer(selectedItem, playerSeason, playerEpisode, resumeAt);
     }
 
     private void restartPlayerPreservingPosition() {
