@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -28,6 +29,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -85,6 +87,9 @@ public final class MainActivity extends Activity {
     private TextView playerStatus;
     private TextView playPauseButton;
     private TextView playerTime;
+    private boolean playerOverlayVisible = true;
+    private boolean playerInteractionMode;
+    private Runnable playerOverlayHideRunnable;
 
     private String screen = "home";
     private String returnScreen = "home";
@@ -626,19 +631,54 @@ public final class MainActivity extends Activity {
         horizontal.addView(row);
         for (WatchProgress item : values) {
             LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
             card.setFocusable(true);
             card.setFocusableInTouchMode(true);
-            card.setPadding(dp(12), dp(10), dp(12), dp(10));
-            card.setBackground(round(PANEL, 10));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(245), dp(116));
-            p.rightMargin = dp(10);
+            card.setPadding(dp(8), dp(8), dp(10), dp(8));
+            card.setBackground(round(PANEL, 12));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(292), dp(150));
+            p.rightMargin = dp(12);
             row.addView(card, p);
-            card.addView(text(item.item.title, 15, WHITE, true));
-            card.addView(text(item.item.isSeries() ? "S" + item.season + " · E" + item.episode
-                    : "Movie", 13, MUTED, false));
-            card.addView(text("Resume from " + formatTime(item.position), 12, GOLD, true));
-            card.setOnFocusChangeListener((v, focused) -> v.setBackground(round(focused ? PANEL_HI : PANEL, 10)));
+
+            ImageView poster = new ImageView(this);
+            poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            poster.setBackground(round(PANEL_HI, 8));
+            card.addView(poster, new LinearLayout.LayoutParams(dp(88), dp(132)));
+            loadPoster(item.item.poster, poster);
+
+            LinearLayout copy = new LinearLayout(this);
+            copy.setOrientation(LinearLayout.VERTICAL);
+            copy.setGravity(Gravity.CENTER_VERTICAL);
+            copy.setPadding(dp(10), 0, 0, 0);
+            card.addView(copy, new LinearLayout.LayoutParams(0, -1, 1f));
+            TextView title = text(item.item.title, 15, WHITE, true);
+            title.setMaxLines(2);
+            copy.addView(title, new LinearLayout.LayoutParams(-1, -2));
+            copy.addView(text(item.item.isSeries() ? "Season " + item.season + " · Episode " + item.episode
+                    : "Movie", 12, MUTED, false), new LinearLayout.LayoutParams(-1, dp(25)));
+            copy.addView(text("Resume · " + formatTime(item.position), 12, GOLD, true),
+                    new LinearLayout.LayoutParams(-1, dp(24)));
+            ProgressBar progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progressBar.setMax(100);
+            int percent = item.duration > 0 ? (int)Math.max(0, Math.min(100, item.position * 100.0 / item.duration)) : 0;
+            progressBar.setProgress(percent);
+            progressBar.setProgressTintList(ColorStateList.valueOf(GOLD));
+            progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(PANEL_HI));
+            copy.addView(progressBar, new LinearLayout.LayoutParams(-1, dp(7)));
+
+            card.setOnFocusChangeListener((v, focused) -> {
+                v.setBackground(round(focused ? PANEL_HI : PANEL, 12));
+                title.setTextColor(focused ? GOLD : WHITE);
+                v.setScaleX(focused ? 1.025f : 1f);
+                v.setScaleY(focused ? 1.025f : 1f);
+                if (focused) {
+                    View container = (View) v.getParent();
+                    if (container != null && container.getParent() instanceof HorizontalScrollView) {
+                        ((HorizontalScrollView)container.getParent()).smoothScrollTo(Math.max(0, v.getLeft() - dp(24)), 0);
+                    }
+                }
+            });
             card.setOnClickListener(v -> launchPlayer(item.item, item.season, item.episode, item.position));
         }
         section.addView(horizontal, new LinearLayout.LayoutParams(-1, dp(130)));
@@ -800,6 +840,9 @@ public final class MainActivity extends Activity {
         playerReady = false;
         playing = false;
         muted = false;
+        playerOverlayVisible = true;
+        playerInteractionMode = false;
+        if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
         lastProgressSave = 0;
 
         root = new FrameLayout(this);
@@ -874,6 +917,7 @@ public final class MainActivity extends Activity {
             sendCommand(muted ? "mute" : "unmute", null);
         }, 58);
         addPlayerButton(secondRow, "Options", () -> showPlaybackOptions(), 76);
+        addPlayerButton(secondRow, "Player UI", () -> enterEmbeddedPlayerControls(), 88);
         playerTime = text("00:00 / 00:00", 12, MUTED, false);
         secondRow.addView(playerTime, new LinearLayout.LayoutParams(0, -1, 1f));
 
@@ -976,6 +1020,7 @@ public final class MainActivity extends Activity {
 
     private void handlePlayerEvent(String event, String info) {
         if ("error".equals(event)) {
+            showPlayerOverlay(false);
             if (playerStatus != null) playerStatus.setText("Player: " + clean(info));
             return;
         }
@@ -984,10 +1029,12 @@ public final class MainActivity extends Activity {
             playing = true;
             if (playPauseButton != null) playPauseButton.setText("Pause");
             if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Playing");
+            schedulePlayerOverlayHide();
         } else if ("pause".equals(event)) {
             playing = false;
             if (playPauseButton != null) playPauseButton.setText("Play");
             saveCurrentProgress();
+            showPlayerOverlay(false);
             if (playerStatus != null) playerStatus.setText(playerTitle + "  ·  Paused");
         } else if ("ended".equals(event)) {
             playing = false;
@@ -1023,6 +1070,54 @@ public final class MainActivity extends Activity {
             resumeSent = true;
             handler.postDelayed(() -> sendCommand("seek", target), 800);
         }
+    }
+
+    private void schedulePlayerOverlayHide() {
+        if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
+        if (!playing || playerInteractionMode) return;
+        playerOverlayHideRunnable = () -> {
+            if (playing && !playerInteractionMode) {
+                playerOverlayVisible = false;
+                if (playerControls != null) playerControls.setVisibility(View.GONE);
+                if (playerStatus != null) playerStatus.setVisibility(View.GONE);
+            }
+        };
+        handler.postDelayed(playerOverlayHideRunnable, 4500);
+    }
+
+    private void showPlayerOverlay(boolean resetFocus) {
+        if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
+        playerInteractionMode = false;
+        playerOverlayVisible = true;
+        if (playerView != null) {
+            playerView.setFocusable(false);
+            playerView.setFocusableInTouchMode(false);
+        }
+        if (playerControls != null) playerControls.setVisibility(View.VISIBLE);
+        if (playerStatus != null) playerStatus.setVisibility(View.VISIBLE);
+        if (resetFocus && playPauseButton != null) playPauseButton.requestFocus();
+        if (playing) schedulePlayerOverlayHide();
+    }
+
+    private void enterEmbeddedPlayerControls() {
+        if (playerView == null) return;
+        if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
+        playerInteractionMode = true;
+        playerOverlayVisible = false;
+        if (playerControls != null) playerControls.setVisibility(View.GONE);
+        if (playerStatus != null) playerStatus.setVisibility(View.GONE);
+        playerView.setFocusable(true);
+        playerView.setFocusableInTouchMode(true);
+        playerView.requestFocus();
+        playerView.evaluateJavascript("window.secondShowFocusPlayer&&window.secondShowFocusPlayer();", null);
+        toast("Player controls active. Use arrows and OK. Press BACK to return.");
+    }
+
+    private boolean isPlayerNavigationKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
     }
 
     private void updatePlayerTime() {
@@ -1126,6 +1221,8 @@ public final class MainActivity extends Activity {
     }
 
     private void closePlayer() {
+        if (playerOverlayHideRunnable != null) handler.removeCallbacks(playerOverlayHideRunnable);
+        playerInteractionMode = false;
         saveCurrentProgress();
         hideFullscreen(true);
         if (playerView != null) {
@@ -1251,7 +1348,9 @@ public final class MainActivity extends Activity {
 
     private void shortBack() {
         if ("player".equals(screen)) {
-            if (fullscreenView != null) hideFullscreen(true); else closePlayer();
+            if (fullscreenView != null) hideFullscreen(true);
+            else if (playerInteractionMode) showPlayerOverlay(true);
+            else closePlayer();
         } else if ("details".equals(screen)) navigate(returnScreen);
         else if (!"home".equals(screen)) renderHome();
         else toast("Hold BACK to exit Second Show.");
@@ -1269,6 +1368,14 @@ public final class MainActivity extends Activity {
                 if (held >= LONG_BACK_MS) exitApp(); else shortBack();
                 return true;
             }
+        }
+        if ("player".equals(screen) && !playerInteractionMode && event.getAction() == KeyEvent.ACTION_DOWN
+                && isPlayerNavigationKey(event.getKeyCode())) {
+            if (!playerOverlayVisible) {
+                showPlayerOverlay(true);
+                return true;
+            }
+            if (playing) schedulePlayerOverlayHide();
         }
         return super.dispatchKeyEvent(event);
     }
