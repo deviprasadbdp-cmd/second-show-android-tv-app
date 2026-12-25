@@ -20,8 +20,8 @@ categories = [x.attrib.get("{http://schemas.android.com/apk/res/android}name")
 assert "android.intent.category.LEANBACK_LAUNCHER" in categories
 assert manifest.find(".//data", ns) is None
 assert re.search(r"minSdk\s+28", gradle)
-assert "versionCode 23" in gradle
-assert "versionName '3.0.0-no-registration'" in gradle
+assert "versionCode 24" in gradle
+assert "versionName '3.0.1-no-registration-cache'" in gradle
 
 # One-tap first launch: no user tokens, accounts, pairing, or registration.
 for forbidden in ["tmdb_token", "tmdb_session", "startTmdbApproval", "authentication/token/new",
@@ -29,6 +29,9 @@ for forbidden in ["tmdb_token", "tmdb_session", "startTmdbApproval", "authentica
     assert forbidden not in java.lower(), forbidden
 assert "renderHome();" in java
 assert "Loading titles" in java
+assert "return value.getByteCount();" in java
+assert "prefs.getString(cacheKey, \"\")" in java
+assert "prefs.edit().putString(cacheKey, meta.toString()).apply();" in java
 
 # Official Cinemeta v3 metadata and catalog/search endpoints; IDs must be IMDb IDs.
 assert "https://v3-cinemeta.strem.io" in api
