@@ -66,7 +66,11 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final LruCache<String, Bitmap> images = new LruCache<>(24 * 1024 * 1024);
+    private final LruCache<String, Bitmap> images = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) {
+            return value.getByteCount();
+        }
+    };
 
     private SharedPreferences prefs;
     private FrameLayout root;
@@ -436,12 +440,24 @@ public final class MainActivity extends Activity {
     }
 
     private void loadMetadata(MediaItem item) {
+        String cacheKey = "meta_" + item.type + "_" + item.id;
+        String cachedJson = prefs.getString(cacheKey, "");
+        if (!cachedJson.isEmpty()) {
+            try {
+                MediaItem cached = MediaItem.fromJson(new JSONObject(cachedJson), item.type);
+                if ("details".equals(screen) && selectedItem != null && selectedItem.id.equals(item.id)) {
+                    selectedItem = cached;
+                    renderDetails(cached);
+                }
+            } catch (JSONException ignored) { }
+        }
         io.execute(() -> {
             try {
                 JSONObject response = CinemetaApi.metadata(item.type, item.id);
                 JSONObject meta = response.optJSONObject("meta");
                 if (meta == null) throw new IllegalStateException("No details returned.");
                 MediaItem full = MediaItem.fromJson(meta, item.type);
+                prefs.edit().putString(cacheKey, meta.toString()).apply();
                 runOnUiThread(() -> {
                     if ("details".equals(screen) && selectedItem != null && selectedItem.id.equals(item.id)) {
                         selectedItem = full;
@@ -451,7 +467,7 @@ public final class MainActivity extends Activity {
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if ("details".equals(screen) && selectedItem != null && selectedItem.id.equals(item.id)) {
-                        toast("Some title details aren't available right now.");
+                        if (cachedJson.isEmpty()) toast("Some title details aren't available right now.");
                     }
                 });
             }
