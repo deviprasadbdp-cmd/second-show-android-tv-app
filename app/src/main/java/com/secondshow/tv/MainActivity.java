@@ -400,20 +400,29 @@ public final class MainActivity extends Activity {
                     try { if(el){el.click(); return true;} } catch(e) {}
                     return false;
                   }
-                  function select1080(ctx){
+                  function select1080(ctx,retry){
+                    retry=retry||0;
                     var option=findOption(ctx.area,/(^|\\D)1080p(\\D|$)|1920\\s*[x×]\\s*1080/i);
                     if(option) return click(option);
                     var q=findControl(ctx.area,/quality/i);
-                    if(q){ click(q); setTimeout(function(){select1080(ctx);},350); return true; }
-                    var settings=findControl(ctx.area,/settings|player options/i);
-                    if(settings){
-                      click(settings);
-                      setTimeout(function(){
-                        var quality=findControl(ctx.area,/quality/i);
-                        if(quality) click(quality);
-                        setTimeout(function(){select1080(ctx);},350);
-                      },300);
+                    if(q && retry<2){
+                      click(q);
+                      setTimeout(function(){select1080(ctx,retry+1);},350);
                       return true;
+                    }
+                    if(retry===0){
+                      var settings=findControl(ctx.area,/settings|player options/i);
+                      if(settings){
+                        click(settings);
+                        setTimeout(function(){
+                          var quality=findControl(ctx.area,/quality/i);
+                          if(quality){
+                            click(quality);
+                            setTimeout(function(){select1080(ctx,1);},350);
+                          }
+                        },350);
+                        return true;
+                      }
                     }
                     return false;
                   }
