@@ -67,6 +67,8 @@ assert "dispatchTouchEvent(down)" in java and "dispatchTouchEvent(up)" in java
 assert "target.dispatchTouchEvent" not in java
 assert 'sendCommand("toggle", null)' in java
 assert "Hold OK for pointer mode" in java
+assert "event.isLongPress()" in java
+assert "KeyEvent.FLAG_LONG_PRESS" in java
 assert "pointer_mode=on" in java and "tap_dispatched" in java
 assert "pendingPlayerCommands" in java
 assert "flushPendingPlayerCommands()" in java
