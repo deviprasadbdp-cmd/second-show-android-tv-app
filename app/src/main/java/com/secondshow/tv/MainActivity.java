@@ -1246,6 +1246,19 @@ public final class MainActivity extends Activity {
 
         if (center) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() > 0 || event.isLongPress()
+                        || (event.getFlags() & KeyEvent.FLAG_LONG_PRESS) != 0) {
+                    // Android's input shell and several remotes signal the
+                    // long press with a repeated DOWN carrying FLAG_LONG_PRESS.
+                    // Do not rely only on a wall-clock timer: synthetic TV
+                    // remote tests can deliver the long-press repeat and UP
+                    // in the same input batch.
+                    if (!remotePointerMode) {
+                        pointerActivatedForCurrentPress = true;
+                        enableRemotePointerMode();
+                    }
+                    return true;
+                }
                 if (event.getRepeatCount() == 0) {
                     okDownAt = SystemClock.uptimeMillis();
                     pointerActivatedForCurrentPress = false;
