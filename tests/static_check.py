@@ -9,6 +9,7 @@ model = (root / "app/src/main/java/com/secondshow/tv/MediaItem.java").read_text(
 player = (root / "app/src/main/assets/player.html").read_text()
 manifest = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot()
 gradle = (root / "app/build.gradle").read_text()
+smoke_test = root / "tests/android_tv_emulator_smoke.py"
 
 ns = {"a": "http://schemas.android.com/apk/res/android"}
 assert manifest.find("uses-permission[@a:name='android.permission.INTERNET']", ns) is not None
