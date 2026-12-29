@@ -22,6 +22,7 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -109,6 +110,7 @@ public final class MainActivity extends Activity {
     private int selectedSeason = 1;
     private String subtitleDefault = "";
     private String serverOrder = "";
+    private boolean searchKeyboardActive;
 
     private String playerId = "";
     private String playerType = "movie";
@@ -165,6 +167,7 @@ public final class MainActivity extends Activity {
 
     private void browseShell(String destination, String heading, String subtitle) {
         screen = destination;
+        searchKeyboardActive = false;
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         LinearLayout shell = new LinearLayout(this);
@@ -434,6 +437,7 @@ public final class MainActivity extends Activity {
         };
         go.setOnClickListener(v -> search.run());
         input.setOnEditorActionListener((v, actionId, event) -> { search.run(); return true; });
+        searchKeyboardActive = true;
         input.requestFocus();
     }
 
@@ -1681,6 +1685,17 @@ public final class MainActivity extends Activity {
         finishAndRemoveTask();
     }
 
+    private boolean hideSearchKeyboardOnBack() {
+        if (!"search".equals(screen) || !searchKeyboardActive) return false;
+        searchKeyboardActive = false;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        View decor = getWindow().getDecorView();
+        if (imm != null && decor != null && decor.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+        }
+        return true;
+    }
+
     private void shortBack() {
         if ("player".equals(screen)) {
             if (fullscreenView != null) hideFullscreen(true);
@@ -1700,7 +1715,8 @@ public final class MainActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 long held = backDownAt == 0 ? 0 : SystemClock.uptimeMillis() - backDownAt;
                 backDownAt = 0;
-                if (held >= LONG_BACK_MS) exitApp(); else shortBack();
+                if (held >= LONG_BACK_MS) exitApp();
+                else if (!hideSearchKeyboardOnBack()) shortBack();
                 return true;
             }
         }
