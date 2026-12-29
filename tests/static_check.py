@@ -61,8 +61,17 @@ assert "Quality / Menu" in java
 assert "remotePointerMode" in java
 assert "enableRemotePointerMode()" in java
 assert "MotionEvent.ACTION_DOWN" in java and "MotionEvent.ACTION_UP" in java
+assert "MotionEvent.ACTION_HOVER_ENTER" in java and "MotionEvent.ACTION_HOVER_MOVE" in java
+assert "dispatchGenericMotionEvent(hover)" in java
+assert "dispatchTouchEvent(down)" in java and "dispatchTouchEvent(up)" in java
+assert "target.dispatchTouchEvent" not in java
 assert 'sendCommand("toggle", null)' in java
 assert "Hold OK for pointer mode" in java
+assert "pointer_mode=on" in java and "tap_dispatched" in java
+assert "pendingPlayerCommands" in java
+assert "flushPendingPlayerCommands()" in java
+for player_event in ["seek", "volume", "mute", "unmute", "fullscreen", "exitfullscreen"]:
+    assert '"' + player_event + '".equals(event)' in java
 assert "window.secondShowFocusPlayer" in player
 assert "tabindex=\"0\"" in player
 assert "setVisibility(View.GONE)" in java
@@ -76,4 +85,8 @@ for item in ["watchlist", "progress", "Continue Watching", "saveCurrentProgress"
 assert "AndroidKeyStore" not in java
 assert "sandbox=" not in player
 assert "bingebang.club" not in java.lower() and "tv-mode" not in java.lower()
-print("PASS: zero-registration catalogue, IMDb-based BingeAPI playback, local watchlist/resume, TV remote controls and Android 9 manifest.")
+smoke_test = root / "tests/android_tv_emulator_smoke.py"
+assert smoke_test.exists()
+assert "uiautomator" in smoke_test.read_text()
+assert "keyevent" in smoke_test.read_text()
+print("PASS: catalogue, BingeAPI bridge, documented player events, real Activity-level TV pointer dispatch, local resume, and Android 9 manifest.")
