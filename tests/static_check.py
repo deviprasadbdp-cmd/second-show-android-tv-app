@@ -67,6 +67,10 @@ assert "dispatchTouchEvent(down)" in java and "dispatchTouchEvent(up)" in java
 assert "target.dispatchTouchEvent" not in java
 assert 'sendCommand("toggle", null)' in java
 assert "Hold OK for pointer mode" in java
+assert "hideSearchKeyboardOnBack()" in java
+assert "InputMethodManager" in java
+assert 'shell("input", "keyevent", "4")' in smoke_test.read_text()
+assert 'tap_label("Inception", exact=True, side="left"' in smoke_test.read_text()
 assert "event.isLongPress()" in java
 assert "KeyEvent.FLAG_LONG_PRESS" in java
 assert "pointer_mode=on" in java and "tap_dispatched" in java
