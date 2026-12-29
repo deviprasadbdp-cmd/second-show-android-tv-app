@@ -90,5 +90,8 @@ assert "bingebang.club" not in java.lower() and "tv-mode" not in java.lower()
 smoke_test = root / "tests/android_tv_emulator_smoke.py"
 assert smoke_test.exists()
 assert "uiautomator" in smoke_test.read_text()
+assert "Focus UI label with touchscreen" in smoke_test.read_text()
+assert 'shell("input", "keyevent", "23")' in smoke_test.read_text()
+assert "window-hierarchy.xml" in smoke_test.read_text()
 assert "keyevent" in smoke_test.read_text()
 print("PASS: catalogue, BingeAPI bridge, documented player events, real Activity-level TV pointer dispatch, local resume, and Android 9 manifest.")
