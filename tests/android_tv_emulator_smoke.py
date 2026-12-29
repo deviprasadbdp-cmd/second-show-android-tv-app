@@ -63,6 +63,8 @@ def ui_tree() -> ET.Element | None:
     shell("uiautomator", "dump", "--compressed", "/sdcard/second-show-window.xml",
           timeout=40, check=False)
     raw = adb("shell", "cat", "/sdcard/second-show-window.xml", timeout=20, check=False)
+    if raw:
+        (OUT / "window-hierarchy.xml").write_text(raw, encoding="utf-8")
     try:
         return ET.fromstring(raw)
     except ET.ParseError:
@@ -125,8 +127,12 @@ def tap_label(label: str, *, exact: bool = False, side: str = "left",
         return False
     nodes.sort(key=lambda n: (bounds(n) or (0, 0, 0, 0))[0])
     chosen = nodes[-1] if side == "right" else nodes[0]
-    log(f"Tap UI label: {label!r}, bounds={chosen.attrib.get('bounds')}")
+    log(f"Focus UI label with touchscreen: {label!r}, bounds={chosen.attrib.get('bounds')}")
     tap_node(chosen)
+    # TV focusable views can respond to touch by taking focus first.
+    # Send the same OK press a viewer would use to activate that item.
+    shell("input", "keyevent", "23")
+    time.sleep(0.5)
     return True
 
 
