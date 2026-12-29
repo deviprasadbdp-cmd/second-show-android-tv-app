@@ -195,8 +195,13 @@ def main() -> int:
             for n in matching_nodes("Inception", class_suffix="TextView")),
             "Inception catalogue result", timeout=45):
         raise RuntimeError("Cinemeta search did not return Inception")
-    screenshot("02-search-results.png")
-    tap_label("Inception", side="right", class_suffix="TextView")
+
+    # Close Android TV's on-screen keyboard. The app's Back handler should
+    # dismiss the IME first and keep us on Search rather than returning Home.
+    shell("input", "keyevent", "4")
+    time.sleep(1.0)
+    screenshot("02-search-results-keyboard-closed.png")
+    tap_label("Inception", exact=True, side="left", class_suffix="TextView")
     if not wait_for(lambda: bool(matching_nodes("Watch Now")), "movie details screen", timeout=25):
         raise RuntimeError("Movie details did not render")
     screenshot("03-details.png")
