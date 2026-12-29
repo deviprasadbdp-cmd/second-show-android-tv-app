@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -885,6 +886,12 @@ public final class MainActivity extends Activity {
             }
         });
         playerView.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                android.util.Log.d("SecondShowPlayer", message.message()
+                        + " [" + message.sourceId() + ":" + message.lineNumber() + "]");
+                return true;
+            }
+
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
                 if (fullscreenView != null) { callback.onCustomViewHidden(); return; }
                 fullscreenView = view;
@@ -943,6 +950,9 @@ public final class MainActivity extends Activity {
         remotePointer.setVisibility(View.GONE);
         remotePointer.setClickable(false);
         remotePointer.setFocusable(false);
+        remotePointer.setEnabled(false);
+        remotePointer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        remotePointer.setContentDescription("TV remote pointer");
         FrameLayout.LayoutParams pointerParams = new FrameLayout.LayoutParams(
                 dp(30), dp(30), Gravity.TOP | Gravity.LEFT);
         root.addView(remotePointer, pointerParams);
@@ -1216,10 +1226,12 @@ public final class MainActivity extends Activity {
         positionRemotePointer();
         remotePointer.setVisibility(View.VISIBLE);
         remotePointer.bringToFront();
+        dispatchPointerMotion(MotionEvent.ACTION_HOVER_ENTER);
         toast("Pointer mode: arrows move the cursor; OK clicks. BACK exits pointer mode.");
     }
 
     private void disableRemotePointerMode(boolean showHint) {
+        if (remotePointerMode) dispatchPointerMotion(MotionEvent.ACTION_HOVER_EXIT);
         remotePointerMode = false;
         pointerActivatedForCurrentPress = false;
         okDownAt = 0;
@@ -1231,7 +1243,9 @@ public final class MainActivity extends Activity {
 
     private void moveRemotePointer(KeyEvent event) {
         if (root == null || remotePointer == null) return;
-        float step = dp(28) * Math.min(3.0f, 1.0f + event.getRepeatCount() * 0.35f);
+        // Precise at first; accelerate while held to cross a 1080p screen quickly.
+        float progress = Math.min(1.0f, event.getRepeatCount() / 12.0f);
+        float step = dp(26) + (dp(110) - dp(26)) * progress * progress;
         if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT) remotePointerX -= step;
         else if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT) remotePointerX += step;
         else if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) remotePointerY -= step;
@@ -1242,6 +1256,7 @@ public final class MainActivity extends Activity {
         remotePointerX = Math.max(margin, Math.min(width - margin, remotePointerX));
         remotePointerY = Math.max(margin, Math.min(height - margin, remotePointerY));
         positionRemotePointer();
+        dispatchPointerMotion(MotionEvent.ACTION_HOVER_MOVE);
     }
 
     private void positionRemotePointer() {
@@ -1252,52 +1267,105 @@ public final class MainActivity extends Activity {
         root.updateViewLayout(remotePointer, params);
     }
 
-    private void clickAtRemotePointer() {
-        View target = fullscreenView != null ? fullscreenView : playerView;
-        if (target == null || root == null) return;
+    private float[] pointerWindowPosition() {
+        if (root == null) return null;
+        View decor = getWindow().getDecorView();
+        if (decor == null || root.getWidth() <= 0 || root.getHeight() <= 0) return null;
         int[] rootLocation = new int[2];
-        int[] targetLocation = new int[2];
+        int[] decorLocation = new int[2];
         root.getLocationOnScreen(rootLocation);
-        target.getLocationOnScreen(targetLocation);
-        float x = remotePointerX + rootLocation[0] - targetLocation[0];
-        float y = remotePointerY + rootLocation[1] - targetLocation[1];
-        if (x < 0 || y < 0 || x > target.getWidth() || y > target.getHeight()) return;
+        decor.getLocationOnScreen(decorLocation);
+        return new float[] {
+                remotePointerX + rootLocation[0] - decorLocation[0],
+                remotePointerY + rootLocation[1] - decorLocation[1]
+        };
+    }
 
+    /**
+     * Send real mouse hover through Android's Activity/window hit testing.
+     * This is needed because the BingeAPI controls may only appear on hover.
+     */
+    private void dispatchPointerMotion(int action) {
+        float[] point = pointerWindowPosition();
+        if (point == null) return;
         long now = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
-        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        target.dispatchTouchEvent(down);
-        down.recycle();
+        MotionEvent hover = MotionEvent.obtain(now, now, action, point[0], point[1], 0);
+        hover.setSource(InputDevice.SOURCE_MOUSE);
+        try {
+            dispatchGenericMotionEvent(hover);
+        } finally {
+            hover.recycle();
+        }
+    }
 
-        MotionEvent up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0);
+    /**
+     * Send a native tap through the Activity/window, not directly to the
+     * WebView child. Android then hit-tests the actual surface under the
+     * cursor, including the cross-origin BingeAPI iframe.
+     */
+    private void clickAtRemotePointer() {
+        float[] point = pointerWindowPosition();
+        if (point == null) return;
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, point[0], point[1], 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            dispatchTouchEvent(down);
+        } finally {
+            down.recycle();
+        }
+
+        MotionEvent up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, point[0], point[1], 0);
         up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-        target.dispatchTouchEvent(up);
-        up.recycle();
+        try {
+            dispatchTouchEvent(up);
+        } finally {
+            up.recycle();
+        }
+        dispatchPointerMotion(MotionEvent.ACTION_HOVER_MOVE);
     }
 
     private final class RemotePointerView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path arrow = new Path();
 
         RemotePointerView() {
             super(MainActivity.this);
             setWillNotDraw(false);
+            setEnabled(false);
+            setClickable(false);
+            setFocusable(false);
+            setElevation(dp(16));
         }
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float centerX = getWidth() * 0.5f;
-            float centerY = getHeight() * 0.5f;
+            arrow.reset();
+            arrow.moveTo(dp(2), dp(2));
+            arrow.lineTo(dp(2), dp(27));
+            arrow.lineTo(dp(9), dp(20));
+            arrow.lineTo(dp(14), dp(31));
+            arrow.lineTo(dp(19), dp(29));
+            arrow.lineTo(dp(14), dp(18));
+            arrow.lineTo(dp(24), dp(18));
+            arrow.close();
+
+            paint.setColor(Color.BLACK);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(dp(4));
+            canvas.drawPath(arrow, paint);
+            paint.setColor(Color.WHITE);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawPath(arrow, paint);
             paint.setColor(GOLD);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            canvas.drawCircle(centerX, centerY, dp(10), paint);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(centerX, centerY, dp(2), paint);
-            paint.setColor(Color.WHITE);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1));
-            canvas.drawCircle(centerX, centerY, dp(13), paint);
+            paint.setStrokeWidth(dp(1.5f));
+            canvas.drawPath(arrow, paint);
         }
+
+        @Override public boolean onTouchEvent(MotionEvent event) { return false; }
+        @Override public boolean onHoverEvent(MotionEvent event) { return false; }
     }
 
     private boolean isPlayerNavigationKey(int keyCode) {
