@@ -1284,6 +1284,7 @@ public final class MainActivity extends Activity {
         remotePointer.setVisibility(View.VISIBLE);
         remotePointer.bringToFront();
         dispatchPointerMotion(MotionEvent.ACTION_HOVER_ENTER);
+        android.util.Log.i("SecondShowPointer", "pointer_mode=on");
         toast("Pointer mode: arrows move the cursor; OK clicks. BACK exits pointer mode.");
     }
 
@@ -1350,6 +1351,10 @@ public final class MainActivity extends Activity {
         hover.setSource(InputDevice.SOURCE_MOUSE);
         try {
             dispatchGenericMotionEvent(hover);
+            if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_EXIT) {
+                android.util.Log.d("SecondShowPointer", "hover_action=" + action
+                        + " x=" + Math.round(point[0]) + " y=" + Math.round(point[1]));
+            }
         } finally {
             hover.recycle();
         }
@@ -1379,6 +1384,8 @@ public final class MainActivity extends Activity {
         } finally {
             up.recycle();
         }
+        android.util.Log.i("SecondShowPointer", "tap_dispatched x="
+                + Math.round(point[0]) + " y=" + Math.round(point[1]));
         dispatchPointerMotion(MotionEvent.ACTION_HOVER_MOVE);
     }
 
