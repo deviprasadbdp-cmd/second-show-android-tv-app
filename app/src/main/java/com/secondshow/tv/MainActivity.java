@@ -1424,7 +1424,7 @@ public final class MainActivity extends Activity {
             canvas.drawPath(arrow, paint);
             paint.setColor(GOLD);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.5f));
+            paint.setStrokeWidth((1.5f * getResources().getDisplayMetrics().density));
             canvas.drawPath(arrow, paint);
         }
 
