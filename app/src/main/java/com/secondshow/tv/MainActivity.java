@@ -124,6 +124,7 @@ public final class MainActivity extends Activity {
     private double pendingResumeAt;
     private double volume = 0.8;
     private long lastProgressSave;
+    private final ArrayList<PendingPlayerCommand> pendingPlayerCommands = new ArrayList<>();
     private long backDownAt;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -850,6 +851,7 @@ public final class MainActivity extends Activity {
         pendingResumeAt = Math.max(0, resumeAt);
         resumeSent = pendingResumeAt <= 0;
         playerReady = false;
+        pendingPlayerCommands.clear();
         playing = false;
         muted = false;
         playerOverlayVisible = true;
@@ -1014,9 +1016,35 @@ public final class MainActivity extends Activity {
 
     private void sendCommand(String command, Double value) {
         if (playerView == null) return;
+        if (!playerReady) {
+            // BingeAPI drops postMessage commands sent before its first event.
+            // Keep the latest intent per command until the player is ready.
+            for (int i = pendingPlayerCommands.size() - 1; i >= 0; i--) {
+                if (pendingPlayerCommands.get(i).command.equals(command)) {
+                    pendingPlayerCommands.remove(i);
+                }
+            }
+            pendingPlayerCommands.add(new PendingPlayerCommand(command, value));
+            while (pendingPlayerCommands.size() > 12) pendingPlayerCommands.remove(0);
+            return;
+        }
+        dispatchPlayerCommand(command, value);
+    }
+
+    private void dispatchPlayerCommand(String command, Double value) {
+        if (playerView == null) return;
         String js = "window.secondShowPlayerCommand&&window.secondShowPlayerCommand("
                 + JSONObject.quote(command) + "," + (value == null ? "null" : value) + ");";
         playerView.evaluateJavascript(js, null);
+    }
+
+    private void flushPendingPlayerCommands() {
+        if (playerView == null || !playerReady || pendingPlayerCommands.isEmpty()) return;
+        ArrayList<PendingPlayerCommand> pending = new ArrayList<>(pendingPlayerCommands);
+        pendingPlayerCommands.clear();
+        for (PendingPlayerCommand command : pending) {
+            dispatchPlayerCommand(command.command, command.value);
+        }
     }
 
     private void showPlaybackOptions() {
@@ -1046,6 +1074,15 @@ public final class MainActivity extends Activity {
         launchPlayer(selectedItem, playerSeason, playerEpisode, currentTime);
     }
 
+    private static final class PendingPlayerCommand {
+        final String command;
+        final Double value;
+        PendingPlayerCommand(String command, Double value) {
+            this.command = command;
+            this.value = value;
+        }
+    }
+
     private final class PlayerBridge {
         @JavascriptInterface public void onPlayerEvent(String event, String info) {
             runOnUiThread(() -> handlePlayerEvent(event, info));
@@ -1053,12 +1090,15 @@ public final class MainActivity extends Activity {
     }
 
     private void handlePlayerEvent(String event, String info) {
+        android.util.Log.d("SecondShowPlayer", "event=" + event + " info=" + info);
         if ("error".equals(event)) {
             showPlayerOverlay(false);
             if (playerStatus != null) playerStatus.setText("Player: " + clean(info));
             return;
         }
+        boolean becameReady = !playerReady;
         playerReady = true;
+        if (becameReady) flushPendingPlayerCommands();
         if ("play".equals(event)) {
             playing = true;
             if (playPauseButton != null) playPauseButton.setText("Pause");
@@ -1085,6 +1125,23 @@ public final class MainActivity extends Activity {
             duration = parseNumber(info, duration);
             updatePlayerTime();
             maybeRestorePosition();
+        } else if ("seek".equals(event)) {
+            currentTime = parseNumber(info, currentTime);
+            updatePlayerTime();
+            saveCurrentProgress();
+        } else if ("volume".equals(event)) {
+            volume = Math.max(0, Math.min(1, parseNumber(info, volume)));
+            muted = volume <= 0;
+        } else if ("mute".equals(event)) {
+            muted = true;
+        } else if ("unmute".equals(event)) {
+            muted = false;
+        } else if ("fullscreen".equals(event)) {
+            if (playerStatus != null && !playerInteractionMode)
+                playerStatus.setText(playerTitle + "  ·  Fullscreen");
+        } else if ("exitfullscreen".equals(event)) {
+            if (playerStatus != null && !playerInteractionMode)
+                playerStatus.setText(playerTitle + (playing ? "  ·  Playing" : "  ·  Paused"));
         } else if ("buffering".equals(event)) {
             if ("true".equalsIgnoreCase(clean(info))) {
                 if (!playerInteractionMode) showPlayerOverlay(false);
@@ -1472,6 +1529,8 @@ public final class MainActivity extends Activity {
         }
         if (playerControls != null) playerControls.bringToFront();
         if (playerStatus != null) playerStatus.bringToFront();
+        if (remotePointer != null && remotePointer.getVisibility() == View.VISIBLE)
+            remotePointer.bringToFront();
         immersive();
     }
 
